@@ -68,7 +68,7 @@ local IO = {
   version = VERSION,
   loadCore = function() return load("core.lua") end,
   loadMsp = function() return load("mspcore.lua") end,
-  loadList = function() return load("list.lua") end,
+  loadList = function(kind) return load(({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua") end,
   loadInav = function() return load("ilist.lua") end,
   loadBf = function() return load("bflist.lua") end,
   customPath = ROOT .. "custom.txt",
@@ -109,7 +109,8 @@ local function init()
   local ok, e = pcall(function()
     colour = lcd.RGB ~= nil and (LCD_W or 0) >= 320
     local ui = colour and "ui_color.lua" or "ui_bw.lua"
-    precompile({ "pick.lua", "core.lua", "list.lua", "mspcore.lua", "ilist.lua", "bflist.lua", ui })
+    precompile({ "pick.lua", "core.lua", "list.lua", "clist.lua", "rlist.lua", "px4c.lua", "px4p.lua",
+      "px4v.lua", "mspcore.lua", "ilist.lua", "bflist.lua", ui })
     C = load("pick.lua")(IO)
     if type(PARAMED_TEST) == "table" then PARAMED_TEST.C = C end   -- off-radio tests only
     U = load(ui)(C, TITLE)

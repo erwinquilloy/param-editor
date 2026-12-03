@@ -82,7 +82,7 @@ class Rig:
 
         self.io = L.eval('''function(push, clock, readFile, src)
           return { clock = clock, push = push, readFile = readFile, customPath = "custom.txt",
-                   loadList = function() return dofile(src .. "/list.lua") end }
+                   loadList = function(kind) return dofile(src .. "/" .. (({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua")) end }
         end''')(push, lambda: rig.t, read_file, SRC.replace('\\', '/'))
         self.C = L.eval('dofile')(os.path.join(SRC, 'core.lua').replace('\\', '/'))(self.io)
 
@@ -318,7 +318,7 @@ def forced_source(ver):
     R2.L.globals().src_txt = 'source=MAVLINK\n'
     io = R2.L.eval('''function(push, clock, src) return { clock = clock, push = push, settingsPath = "s",
        readFile = function(p) if p == "s" then return src_txt end end,
-       loadList = function() return dofile(src .. "/list.lua") end } end''')(lambda f: True, lambda: 0, SRC.replace('\\', '/'))
+       loadList = function(kind) return dofile(src .. "/" .. (({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua")) end } end''')(lambda f: True, lambda: 0, SRC.replace('\\', '/'))
     C2 = R2.L.eval('dofile')(os.path.join(SRC, 'core.lua').replace('\\', '/'))(io)
     check(C2.source == 'MAVLINK', 'source read from settings: %s' % C2.source)
 
