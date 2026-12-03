@@ -21,8 +21,8 @@
     mLRS              raw MSPv2 frames ($X< ... crc8) in mLRS bridge frames 0x81 up, 0x82 down
   On CRSF each request goes both ways (native and bridge) until the first answer says which.
 
-  Returns a maker: io -> C (io as for core.lua, plus loadInav() / loadBf() for the lists and
-  inavCustomPath for the INAV CUSTOM tab).
+  Returns a maker: io -> C (io as for core.lua, plus loadInav() / loadBf() for the lists). Parameter
+  list = User: params.txt's @inav / @bf part (ulist.lua).
 ]]
 local floor = math.floor
 
@@ -115,10 +115,18 @@ return function(io)
   C.SOURCES = { "AUTO", "SPORT", "CRSF", "MAVLINK" }
   C.SOURCE_NAME = { AUTO = "Auto", SPORT = "S.Port / F.Port", CRSF = "ELRS / TBS (CRSF)", MAVLINK = "mLRS" }
   C.source = "AUTO"
+  -- Parameter list: AUTO the built-in lists, USER params.txt's part for the FC / vehicle (ulist.lua)
+  C.listMode = "AUTO"
   do
     local t = io.readFile and io.settingsPath and io.readFile(io.settingsPath)
     local v = t and string.match(t, "source=(%u+)")
     if v and C.SOURCE_NAME[v] then C.source = v end
+    if t and string.match(t, "list=USER") then C.listMode = "USER" end
+  end
+  local function saveSettings()
+    if io.writeFile and io.settingsPath then
+      pcall(io.writeFile, io.settingsPath, "source=" .. C.source .. "\nlist=" .. C.listMode .. "\n")
+    end
   end
   C.msgs = {}
   C.stats = { tx = 0, rx = 0, bad = 0 }
@@ -197,7 +205,7 @@ return function(io)
   -- ---------------------------------------------------------------- values
   local vals, vbs, txt = {}, {}, {}   -- name -> shown value (false: n/a), its raw-value key, text
   local tab, rows, rowsBy = nil, nil, {}
-  local custom, GV = nil, {}
+  local UL, GV = nil, {}   -- UL: your own list (Parameter list = User), else nil
   C.customInfo = nil
   local edit, draft, base = nil, nil, nil
   C.phase, C.phaseKind = "", ""
@@ -611,58 +619,46 @@ return function(io)
   end
 
   -- ---------------------------------------------------------------- tabs
-  -- custom_inav.txt: one INAV setting per line, "name" or "name, label, min, max, step"
-  local function readCustom()
-    custom = nil
-    local text = io.readFile and io.inavCustomPath and io.readFile(io.inavCustomPath)
-    if not text then C.customInfo = nil return end
-    local list, ln, bad = {}, 0, nil
-    for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-      ln = ln + 1
-      line = string.gsub(string.gsub(line, "#.*$", ""), "\r", "")
-      local f = {}
-      for x in string.gmatch(line .. ",", "([^,]*),") do f[#f + 1] = string.match(x, "^%s*(.-)%s*$") end
-      local name = f[1] and string.lower(f[1]) or ""
-      if name ~= "" then
-        if #name > 32 or not string.match(name, "^[a-z0-9_]+$") then bad = bad or ln
-        else
-          local mn, mx, stp = tonumber(f[3] or ""), tonumber(f[4] or ""), tonumber(f[5] or "")
-          local r = { name, (f[2] and f[2] ~= "") and f[2] or name, "", mn, mx, stp or 1, 0, k = 1 }
-          if stp then
-            local frac = string.match(string.format("%.4f", stp), "%.(%d+)$") or ""
-            r[7] = #(string.gsub(frac, "0+$", ""))
-          end
-          if #list < 40 then list[#list + 1] = r end
-        end
-      end
-    end
-    if #list > 0 then custom = list end
-    C.customInfo = bad and ("custom_inav.txt line " .. bad .. "?") or nil
-  end
-
   local built = nil
   local function buildTabs()
-    GV = {}
+    GV, UL = {}, nil
     if not LIST then return end
-    for _, g in ipairs(LIST.GROUPS) do GV[#GV + 1] = g end
-    if IN.variant == "INAV" then
-      readCustom()
-      if custom then GV[#GV + 1] = "CUSTOM" end
+    C.customInfo = nil
+    if C.listMode == "USER" then
+      local bf = IN.variant == "BTFL"
+      local part = bf and "bf" or "inav"
+      local text = io.readFile and io.paramsPath and io.readFile(io.paramsPath)
+      if text and io.loadUlist then
+        local ok, U = pcall(io.loadUlist)
+        if ok and type(U) == "function" then
+          local base = bf and BF or LIST
+          UL, C.customInfo = U(text, { { part, "" } }, function(fn)
+            for _, g in ipairs(base.GROUPS) do for _, r in ipairs(base.rows(g)) do fn(r) end end
+          end, { up = false, ni = bf and 2 or 1, new = not bf, inav = not bf })
+        end
+      end
+      if not UL then C.customInfo = "params.txt has no @" .. part .. " part: built-in list" end
+      collectgarbage()
     end
+    for _, g in ipairs((UL or LIST).GROUPS) do GV[#GV + 1] = g end
   end
   function C.tabs()
     if built ~= LIST then built = LIST buildTabs() end
     return GV
   end
+  function C.toggleList()
+    C.listMode = C.listMode == "USER" and "AUTO" or "USER"
+    saveSettings()
+    built, tab, rows, edit = nil, nil, nil, nil
+  end
 
   function C.open(g)
     rows = nil
     collectgarbage()
-    if g == "CUSTOM" then rows = custom or {}
-    elseif IN.variant == "BTFL" then
+    if IN.variant == "BTFL" then
       rows = {}
-      for _, s in ipairs(BF.rows(g)) do rows[#rows + 1] = bfRow(s) end
-    else rows = LIST and LIST.rows(g) or {} end
+      for _, s in ipairs((UL or BF).rows(g)) do rows[#rows + 1] = bfRow(s) end
+    else rows = (UL or LIST) and (UL or LIST).rows(g) or {} end
     forgetAll()
     rowsBy = {}
     for _, r in ipairs(rows) do rowsBy[r[1]] = r end
@@ -875,7 +871,7 @@ return function(io)
   function C.setSource(src)
     if not C.SOURCE_NAME[src] or src == C.source then return end
     C.source = src
-    if io.writeFile and io.settingsPath then pcall(io.writeFile, io.settingsPath, "source=" .. src .. "\n") end
+    saveSettings()
   end
   function C.nextSource()
     for i, v in ipairs(C.SOURCES) do

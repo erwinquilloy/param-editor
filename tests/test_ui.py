@@ -110,9 +110,9 @@ def colour(ver, kind, w, h):
     paint('6_bits')
     check(R.C.editing()[1] == 4, 'bits by key')
     U.key('back'); U.key('back')
-    # telemetry source item: third from the end (then Air edits, Version)
+    # telemetry source item: fourth from the end (then Parameter list, Air edits, Version)
     for _ in range(20): U.key('next')
-    U.key('prev'); U.key('prev'); U.key('enter')
+    U.key('prev'); U.key('prev'); U.key('prev'); U.key('enter')
     check(R.C.source == 'SPORT', 'source from tab list: %s' % R.C.source)
     if kind == 'sport': U.key('enter')   # a source this rig doesn't have
     R.step(80)
@@ -123,6 +123,13 @@ def colour(ver, kind, w, h):
     check(U.key('back') is False, 'RTN on blocked screen leaves')
     R.C.setSource('AUTO')
     R.until(lambda: R.C.blocked is None, 20)
+    # Parameter list item: third from the end; ENTER switches Auto / User
+    for _ in range(20): U.key('next')
+    U.key('prev'); U.key('prev'); U.key('enter')
+    check(R.C.listMode == 'USER', 'Parameter list -> User from the tab list: %s' % R.C.listMode)
+    paint('9_list_user')
+    U.key('enter')
+    check(R.C.listMode == 'AUTO', 'Parameter list -> Auto again: %s' % R.C.listMode)
     for _ in range(20): U.key('prev')
     check(U.key('back') is False, 'RTN on tab list leaves')
     # slide scrolls the tab list

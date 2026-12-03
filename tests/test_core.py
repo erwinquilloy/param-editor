@@ -78,10 +78,11 @@ class Rig:
             return True
 
         def read_file(path):
-            return rig.custom
+            return rig.custom if path == 'params.txt' else None
 
         self.io = L.eval('''function(push, clock, readFile, src)
-          return { clock = clock, push = push, readFile = readFile, customPath = "custom.txt",
+          return { clock = clock, push = push, readFile = readFile, paramsPath = "params.txt",
+                   loadUlist = function() return dofile(src .. "/ulist.lua") end,
                    loadList = function(kind) return dofile(src .. "/" .. (({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua")) end }
         end''')(push, lambda: rig.t, read_file, SRC.replace('\\', '/'))
         self.C = L.eval('dofile')(os.path.join(SRC, 'core.lua').replace('\\', '/'))(self.io)
@@ -165,14 +166,14 @@ class Rig:
 
 def run(ver, kind):
     print('lua%d %s' % (ver, kind))
-    custom = "# my extras\nSERVO1_TRIM, Aileron trim, 800, 2200, 1\nwpnav_speed\nNOT_THERE\nbad name here\n"
+    custom = ("# my extras\n@plane\n[MINE]\nSERVO1_TRIM | Aileron trim | 1 | 800 | 2200\nwpnav_speed\nNOT_THERE\n"
+              "bad name here\nAIRSPEED_CRUISE | Cruise\n@copter\nATC_ANGLE_MAX\n")
     R = Rig(ver, kind, custom)
     C = R.C
     ok = R.until(lambda: C.blocked is None and 'VTOL' in R.tabs(), 20)
     check(ok, 'ready with VTOL tabs (Q_ENABLE 1): blocked=%s tabs=%s' % (C.blocked and list(C.blocked.values()), R.tabs()))
     check(C.link == {'sport': 'SPORT', 'crsf': 'CRSF', 'mlrs': 'MAVLINK'}[kind], 'link ' + str(C.link))
-    check('CUSTOM' in R.tabs(), 'CUSTOM tab')
-    check(C.customInfo == 'custom.txt line 5?', 'custom bad line: %s' % C.customInfo)
+    check(C.listMode == 'AUTO' and C.customInfo is None, 'Parameter list Auto: params.txt not read (%s)' % C.customInfo)
     if kind == 'mlrs': check(getattr(R, 'hb', 0) > 0, 'heartbeat woke the bridge')
 
     C.open('TECS')
@@ -256,10 +257,16 @@ def run(ver, kind):
     ok = R.until(lambda: C.phase == 'Saved and verified', 20)
     check(ok and R.ap.p['ARMING_SKIPCHK'] == 4, 'SKIPCHK saved 4')
 
-    # custom tab: auto step, ranges from the file
-    C.open('CUSTOM')
+    # Parameter list = User: params.txt's @plane part is the whole list (auto step, ranges from the file)
+    C.toggleList()
+    ok = R.until(lambda: R.tabs() == ['MINE'], 10)
+    check(ok, 'User: the tabs are the file\'s (%s)' % R.tabs())
+    check(C.customInfo == 'Your list: params.txt @plane (1 skipped, line 7)', 'User info: %r' % C.customInfo)
+    C.open('MINE')
     names = [r[1] for r in R.rows()]
-    check(names == ['SERVO1_TRIM', 'WPNAV_SPEED', 'NOT_THERE'], 'custom rows %s' % names)
+    check(names == ['SERVO1_TRIM', 'WPNAV_SPEED', 'NOT_THERE', 'AIRSPEED_CRUISE'], 'User rows %s' % names)
+    ac = R.rows()[3]
+    check(ac[2] == 'Cruise' and ac[3] == 'm/s' and ac[4] is not None, 'a built-in row keeps its unit / range, takes the label: %s' % list(ac.values()))
     R.until(lambda: all(R.val(n) is not None for n in names), 40)
     check(R.val('SERVO1_TRIM') == 1500 and R.val('NOT_THERE') is False, 'custom values')
     C.beginEdit(1)
@@ -272,6 +279,16 @@ def run(ver, kind):
     C.nudge(-1)
     check(C.editing()[1] == 999, 'auto step 1 for integer value: %s' % C.editing()[1])
     C.endEdit()
+    # back to Auto: the built-in tabs
+    C.toggleList()
+    ok = R.until(lambda: 'TECS' in R.tabs(), 10)
+    check(ok and C.listMode == 'AUTO' and C.customInfo is None, 'Auto again: built-in tabs (%s)' % R.tabs()[:3])
+    # User with no part for this vehicle: the built-in list, and the tab list says so
+    R.custom = '@copter\nATC_ANGLE_MAX\n'
+    C.toggleList()
+    ok = R.until(lambda: C.customInfo is not None, 10)
+    check(ok and 'TECS' in R.tabs() and C.customInfo == 'params.txt has no @plane part: built-in list', 'no part: %r' % C.customInfo)
+    C.toggleList()
 
 
 def no_answer(ver):
@@ -308,7 +325,7 @@ def forced_source(ver):
     check(R.C.link == 'SPORT', 'forced link SPORT: %s' % R.C.link)
     b = R.C.blocked
     check(b is not None and b[1] == 'No S.Port / F.Port telemetry', 'blocked says no S.Port: %s' % (b and list(b.values())))
-    check(saved.get('settings.txt') == 'source=SPORT\n', 'saved %r' % saved)
+    check(saved.get('settings.txt') == 'source=SPORT\nlist=AUTO\n', 'saved %r' % saved)
     R.C.nextSource()
     check(R.C.source == 'CRSF', 'next source CRSF')
     ok = R.until(lambda: R.C.blocked is None and R.C.link == 'CRSF', 20)

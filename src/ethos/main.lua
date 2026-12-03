@@ -4,8 +4,8 @@
                 Stratos v2.2.1+ (MAVlite over CRSF); mLRS Tx Ser Port = cbridge (MAVLink)
     INAV 9.1+, Betaflight 4.5 - 2026.6  MSP over ELRS / Crossfire, S.Port / F.Port or mLRS
   Files in /scripts/parameditor/: pick.lua (which engine), core.lua (ArduPilot), mspcore.lua (INAV,
-  Betaflight), list.lua / ilist.lua / bflist.lua (tabs), ui_color.lua (screen), custom.txt and
-  custom_inav.txt (CUSTOM tabs), settings.txt (telemetry source).
+  Betaflight), list.lua / ilist.lua / bflist.lua (tabs), ui_color.lua (screen), params.txt (your
+  own list, Parameter list = User; ulist.lua), settings.txt (telemetry source, parameter list).
 
   Ethos hands every reader its own copy of the frames (no shared queue as on EdgeTX), and a pop
   with a type range DROPS the frames outside it for that reader (X20S + mLRS 2026-11-14). So the
@@ -26,15 +26,15 @@ local IO = {
   loadList = function(kind) return mod(({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua") end,
   loadInav = function() return mod("ilist.lua") end,
   loadBf = function() return mod("bflist.lua") end,
-  customPath = DIR .. "custom.txt",
-  inavCustomPath = DIR .. "custom_inav.txt",
+  paramsPath = DIR .. "params.txt",
+  loadUlist = function() return mod("ulist.lua") end,
   settingsPath = DIR .. "settings.txt",
   -- line by line, as OmniDeck reads its files on Ethos
   readFile = function(path)
     local ok, f = pcall(io.open, path, "r")
     if not ok or not f then return nil end
     local lines = {}
-    for _ = 1, 200 do
+    for _ = 1, 1500 do
       local ok2, l = pcall(f.read, f, "*l")
       if not ok2 or l == nil then break end
       lines[#lines + 1] = l

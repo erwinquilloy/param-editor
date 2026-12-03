@@ -49,7 +49,7 @@ class Rig:
         self.io = L.eval('''function(push, clock, readFile, writeFile, src)
           local function mod(n) return dofile(src .. "/" .. n) end
           return { clock = clock, push = push, readFile = readFile, writeFile = writeFile, version = "test",
-                   settingsPath = "settings.txt", customPath = "custom.txt", inavCustomPath = "custom_inav.txt",
+                   settingsPath = "settings.txt", paramsPath = "params.txt",
                    loadCore = function() return mod("core.lua") end, loadMsp = function() return mod("mspcore.lua") end,
                    loadList = function(kind) return mod(({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua") end, loadInav = function() return mod("ilist.lua") end,
                    loadBf = function() return mod("bflist.lua") end }

@@ -99,5 +99,30 @@ for ver in (52, 54):
     check(ok and ints['NAV_RCL_ACT'] == 5, 'INT32 saved 5 and verified: %s %r' % (ints['NAV_RCL_ACT'], C.phase))
     print('lua%d vehicles + PX4 done' % ver)
 
-print('\nFAILURES: %d' % fails if fails else '\nALL PASS')
+
+# the shipped samples (tools/list_samples, the starter params.txt's parts with the # taken away): every
+# row loads against this editor's own lists, nothing skipped (ulist.lua)
+import glob
+L = lupa.lua54.LuaRuntime()
+U = L.eval('dofile')(os.path.join(SRC, 'ulist.lua').replace(os.sep, '/'))
+SAMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'list_samples')
+for part, fname, up, ni, extra in (('plane', 'list.lua', True, 1, {}), ('copter', 'clist.lua', True, 1, {}),
+                                   ('rover', 'rlist.lua', True, 1, {}), ('px4_copter', 'px4c.lua', True, 1, {'opts': True}),
+                                   ('px4_plane', 'px4p.lua', True, 1, {'opts': True}), ('inav', 'ilist.lua', False, 1, {'inav': True}),
+                                   ('bf', 'bflist.lua', False, 2, {})):
+    text = open(os.path.join(SAMP, part + '.txt'), encoding='utf-8').read()
+    m = L.eval('dofile')(os.path.join(SRC, fname).replace(os.sep, '/'))
+    if fname == 'bflist.lua': m.forVersion(47)
+    each = L.eval('function(m) return function(fn) for _, g in ipairs(m.GROUPS) do for _, r in ipairs(m.rows(g)) do fn(r) end end end end')(m)
+    o = L.table_from(dict({'up': up, 'ni': ni, 'new': fname != 'bflist.lua', 'minmax': up}, **extra))
+    res, info = U('@' + part + '\n' + text, L.table_from([L.table_from([part, ''])]), each, o)
+    want = [l.split('|')[0].strip() for l in (x.split('#')[0].strip() for x in text.splitlines()) if l and not l.startswith(('[', '@'))]
+    got = []
+    if res:
+        for gi in range(1, len(res.GROUPS) + 1):
+            rs = res.rows(res.GROUPS[gi])
+            got += [rs[i][ni] for i in range(1, len(rs) + 1)]
+    check(res is not None and 'skipped' not in str(info) and [g.lower() for g in got] == [w.lower() for w in want],
+          'sample @%s: %d rows, nothing skipped (%s)' % (part, len(want), info))
+print('\nFAILURES: %d' % fails if fails else '\nALL PASS (samples)')
 sys.exit(1 if fails else 0)

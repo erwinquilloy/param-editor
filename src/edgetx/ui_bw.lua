@@ -19,6 +19,7 @@ return function(C, title)
     for i = 1, #t do l[i] = t[i] end
     l[#l + 1] = "@fc"
     l[#l + 1] = "@src"
+    l[#l + 1] = "@list"
     l[#l + 1] = "@air"
     l[#l + 1] = "@ver"   -- the editor's own version, shown only
     return l
@@ -43,6 +44,7 @@ return function(C, title)
       if k == "enter" then
         local it = l[tabSel]
         if it == "@src" then C.nextSource()
+        elseif it == "@list" then C.toggleList()
         elseif it == "@air" then C.airEdits = not C.airEdits
         elseif it == "@ver" or it == "@fc" then -- nothing to open
         elseif it then C.open(it) view, sel, top = "rows", 1, 1 C.select(1) end
@@ -99,6 +101,7 @@ return function(C, title)
       local right = ">"
       local left = it
       if it == "@src" then left, right = "TELEMETRY", srcText()
+      elseif it == "@list" then left, right = "PARAM LIST", C.listMode == "USER" and "USER" or "AUTO"
       elseif it == "@air" then left, right = "AIR EDITS", C.airEdits and "ON" or "OFF"
       elseif it == "@ver" then left, right = "VERSION", C.VERSION
       elseif it == "@fc" then left, right = "FC", up(C.fcText()) end

@@ -8,7 +8,7 @@ ver2 = re.search(r'local VERSION = "([^"]+)"', open(os.path.join(SRC, 'ethos', '
 assert ver == ver2, 'EdgeTX %s and Ethos %s versions differ' % (ver, ver2)
 COMMON = ['pick.lua', 'core.lua', 'mspcore.lua', 'list.lua', 'clist.lua', 'rlist.lua', 'px4c.lua', 'px4p.lua',
           'px4v.lua', 'ilist.lua', 'bflist.lua', 'ui_color.lua',
-          'custom.txt', 'custom_inav.txt']
+          'ulist.lua', 'params.txt', 'params_example.txt']
 LAYOUT = {
     'EdgeTX': dict([('SCRIPTS/TOOLS/ParamEd.lua', 'edgetx/ParamEd.lua'), ('SCRIPTS/PARAMED/ui_bw.lua', 'edgetx/ui_bw.lua')]
                    + [('SCRIPTS/PARAMED/' + f, 'common/' + f) for f in COMMON]),

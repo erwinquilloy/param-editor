@@ -41,7 +41,8 @@
     loadList(kind)        the tab list module for "plane" (list.lua), "copter" (clist.lua), "rover"
                           (rlist.lua), "px4copter" (px4c.lua), "px4plane" (px4p.lua), "px4vtol"
                           (px4v.lua): function(tab) -> rows, and .GROUPS, .QG
-    readFile(path)        the file's text or nil (CUSTOM tab io.customPath, settings io.settingsPath)
+    readFile(path)        the file's text or nil (params.txt io.paramsPath, settings io.settingsPath)
+    loadUlist()           ulist.lua (only with Parameter list = User)
     writeFile(path, s)    optional: keeps the telemetry source choice (io.settingsPath)
     busy()                optional: true when this update has used enough CPU (EdgeTX getUsage)
   The platform hands every frame over: C.sport(primId, appId, value), C.crsf(cmd, data).
@@ -142,10 +143,18 @@ return function(io)
   C.SOURCES = { "AUTO", "SPORT", "CRSF", "MAVLINK" }
   C.SOURCE_NAME = { AUTO = "Auto", SPORT = "S.Port / F.Port", CRSF = "ELRS / TBS (CRSF)", MAVLINK = "mLRS (MAVLink)" }
   C.source = "AUTO"
+  -- Parameter list: AUTO the built-in lists, USER params.txt's part for the FC / vehicle (ulist.lua)
+  C.listMode = "AUTO"
   do
     local t = io.readFile and io.settingsPath and io.readFile(io.settingsPath)
     local v = t and string.match(t, "source=(%u+)")
     if v and C.SOURCE_NAME[v] then C.source = v end
+    if t and string.match(t, "list=USER") then C.listMode = "USER" end
+  end
+  local function saveSettings()
+    if io.writeFile and io.settingsPath then
+      pcall(io.writeFile, io.settingsPath, "source=" .. C.source .. "\nlist=" .. C.listMode .. "\n")
+    end
   end
   C.msgs = {}                       -- last status texts { text, sev }
   C.stats = { tx = 0, rx = 0, bad = 0 }
@@ -255,8 +264,7 @@ return function(io)
   local qOn = nil                    -- Q_ENABLE: nil not read yet, true / false
   local LISTMOD = nil
   local GROUPS, QG = {}, {}
-  local custom = nil                 -- CUSTOM tab rows (custom.txt), nil: none
-  C.customInfo = nil                 -- "n rows" / "line 3?" for the tab list
+  C.customInfo = nil                 -- the list line under the tab list ("Your list: ...", or why not)
 
   local function fmt(r, v)
     if v == nil then return "..." end
@@ -281,7 +289,7 @@ return function(io)
   end
   C.fmt = fmt
 
-  -- CUSTOM rows: the value's own decimals (up to 4) give the step until the file says otherwise
+  -- rows not built in (your own list): the value's own decimals (up to 4) give the step until the file says otherwise
   local function autoStep(r, v)
     if not r.free then return end
     local d = 0
@@ -596,62 +604,56 @@ return function(io)
     if f == 10 or f == 11 then return "rover" end
     return "plane"
   end
+  -- Parameter list = User: params.txt's part for this vehicle is the whole list (ulist.lua); the
+  -- built-in list where it has none (and the tab list says so)
+  local PARTS = { plane = { { "plane", "" } }, copter = { { "copter", "" } }, rover = { { "rover", "" } },
+    px4copter = { { "px4_copter", "" } }, px4plane = { { "px4_plane", "" } },
+    px4vtol = { { "px4_plane", "" }, { "px4_copter", "MC " } } }
   local function listMod()
     if not LISTMOD then
-      LISTMOD = io.loadList(LISTKIND or "plane")
+      local kind = LISTKIND or "plane"
+      LISTMOD = io.loadList(kind)
+      C.customInfo = nil
+      if C.listMode == "USER" then
+        local text = io.readFile and io.paramsPath and io.readFile(io.paramsPath)
+        local parts, res, info = PARTS[kind], nil, nil
+        if text and io.loadUlist then
+          local base = LISTMOD
+          local ok, U = pcall(io.loadUlist)
+          if ok and type(U) == "function" then
+            res, info = U(text, parts, function(fn)
+              for _, g in ipairs(base.GROUPS) do for _, r in ipairs(base.rows(g)) do fn(r) end end
+            end, { up = true, ni = 1, new = true, minmax = true, opts = C.px4 })
+          end
+        end
+        if res then LISTMOD, C.customInfo = res, info
+        else C.customInfo = "params.txt has no @" .. parts[1][1] .. " part: built-in list" end
+        collectgarbage()
+      end
       GROUPS, QG = LISTMOD.GROUPS, LISTMOD.QG or {}
     end
     return LISTMOD
   end
-  C.listKind = function() return LISTKIND end
-
-  -- custom.txt: one parameter per line, "NAME" or "NAME, label, min, max, step"
-  -- (anything after the name may be left out; # starts a comment)
-  local function readCustom()
-    custom = nil
-    local text = io.readFile and io.customPath and io.readFile(io.customPath)
-    if not text then C.customInfo = nil return end
-    local list, ln, bad = {}, 0, nil
-    for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-      ln = ln + 1
-      line = string.gsub(line, "#.*$", "")
-      line = string.gsub(line, "\r", "")
-      local f = {}
-      for x in string.gmatch(line .. ",", "([^,]*),") do f[#f + 1] = string.match(x, "^%s*(.-)%s*$") end
-      local name = f[1] and string.upper(f[1]) or ""
-      if name ~= "" then
-        if #name > 16 or not string.match(name, "^[A-Z0-9_]+$") then bad = bad or ln
-        else
-          local mn, mx, stp = tonumber(f[3] or ""), tonumber(f[4] or ""), tonumber(f[5] or "")
-          local r = { name, (f[2] and f[2] ~= "") and f[2] or name, "", mn, mx, stp or 1, nil, free = true }
-          if stp then
-            r.st = stp
-            local frac = string.match(string.format("%.4f", stp), "%.(%d+)$") or ""
-            r.dec = #(string.gsub(frac, "0+$", ""))
-            r[7] = r.dec
-          end
-          if #list < 40 then list[#list + 1] = r end
-        end
-      end
-    end
-    if #list > 0 then custom = list end
-    C.customInfo = bad and ("custom.txt line " .. bad .. "?") or nil
+  -- the "Parameter list" row: Auto <-> User, kept in settings.txt; the list is made again
+  function C.toggleList()
+    C.listMode = C.listMode == "USER" and "AUTO" or "USER"
+    saveSettings()
+    LISTKIND = nil
   end
+  C.listKind = function() return LISTKIND end
 
   local GV = {}
   local function buildTabs()
     listMod()
     GV = {}
     for _, g in ipairs(GROUPS) do if not QG[g] or qOn == true then GV[#GV + 1] = g end end
-    if custom then GV[#GV + 1] = "CUSTOM" end
   end
   function C.tabs() return GV end
 
   function C.open(g)
     rows = nil
     collectgarbage()
-    if g == "CUSTOM" then rows = custom or {}
-    else rows = listMod().rows(g) or {} end
+    rows = listMod().rows(g) or {}
     -- only this tab's values are kept (and Q_ENABLE): another tab is read again when opened
     local q, qb = vals.Q_ENABLE, vbs.Q_ENABLE
     vals, vbs, txt, rowsBy, prefAt = { Q_ENABLE = q }, { Q_ENABLE = qb }, {}, {}, {}
@@ -758,11 +760,10 @@ return function(io)
     send(REQ_READ, name)
   end
 
-  local custRead, qBuilt = false, "unset"   -- Q_ENABLE changes the tab list (VTOL tabs)
+  local qBuilt = "unset"   -- Q_ENABLE changes the tab list (VTOL tabs)
   C.blocked = nil
   function C.update()
     local now = clock()
-    if not custRead then custRead = true readCustom() end
     -- the link: the mLRS bridge, else CRSF, else S.Port (whichever brought frames last 3 s)
     local want = C.source
     if want == "AUTO" then
@@ -893,7 +894,7 @@ return function(io)
   function C.setSource(src)
     if not C.SOURCE_NAME[src] or src == C.source then return end
     C.source = src
-    if io.writeFile and io.settingsPath then pcall(io.writeFile, io.settingsPath, "source=" .. src .. "\n") end
+    saveSettings()
   end
   function C.nextSource()
     for i, v in ipairs(C.SOURCES) do
