@@ -44,7 +44,7 @@ local ROOT = "/SCRIPTS/PARAMED/"
 -- the title bar: the full name where it fits; a 128-pixel screen (TX12) has room for about 16 letters
 -- beside the memory figure, so it shows the tool list's name
 local TITLE = (LCD_W or 480) > 160 and "OmniDeck Param Editor" or "OmniDeck Params"
-local VERSION = "0.2.1"
+local VERSION = "0.3.0"
 local C, U, err = nil, nil, nil
 local colour = false
 local base = getTime()

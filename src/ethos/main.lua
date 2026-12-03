@@ -14,7 +14,7 @@
 ]]
 local DIR = "/scripts/parameditor/"
 local NAME = "OmniDeck Param Editor"
-local VERSION = "0.2.1"
+local VERSION = "0.3.0"
 
 local function mod(name) return assert(loadfile(name))() end
 
