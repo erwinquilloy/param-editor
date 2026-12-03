@@ -139,7 +139,9 @@ return function(io)
   local seenCrNat = -100
   local NATIVE = { [0x02] = true, [0x07] = true, [0x08] = true, [0x09] = true, [0x1E] = true, [0x21] = true }
   -- what came in: shown on the "No ... telemetry" screen (frames since the tool opened)
-  C.diag = { cr = 0, crPt = 0, crNat = 0, sp = 0, spPt = 0, env = 0, lost = 0 }
+  C.diag = { cr = 0, crPt = 0, crNat = 0, sp = 0, spPt = 0, env = 0, lost = 0, mlost = 0, mtot = 0 }
+  -- parameter answers (mLRS): count, sum, longest, last, smoothed (s), from the first ask of a row
+  C.ans = { n = 0, sum = 0, max = 0, last = 0, avg = nil }
   local function crAlive(now) return now - seenCr < 3 or (now - seenCrNat < 3 and now - seenCr < 30) end
   local function heard(t) lastRx = t C.fc = "ArduPilot" end
   function C.alive() return clock() - lastRx < 3 end
@@ -271,8 +273,10 @@ return function(io)
   end
 
   local tab, rows, rowsBy = nil, nil, {}
+  local naAt = {}   -- name -> when it went n/a (mLRS: asked again after 10 s)
   local function setVal(name, v, bytes)
     vals[name], vbs[name] = v, bytes
+    if v == false then naAt[name] = clock() end
     local r = rowsBy[name]
     if r and v then autoStep(r, v) end
     txt[name] = r and fmt(r, v) or nil
@@ -298,6 +302,12 @@ return function(io)
     local v = b2f(b[1], b[2], b[3], b[4])
     setVal(name, v, bytes)
     if pend and pend.name == name then
+      if not pend.set and not pend.check and pend.t0 then
+        local A, dt = C.ans, clock() - pend.t0
+        A.n, A.sum, A.last = A.n + 1, A.sum + dt, dt
+        if dt > A.max then A.max = dt end
+        A.avg = A.avg and (A.avg * 0.7 + dt * 0.3) or dt
+      end
       local want = pend.set or pend.check
       if want then
         if want == bytes then phase("Saved and verified", "ok")
@@ -495,6 +505,14 @@ return function(io)
         hdr[hn] = data[i]
         i = i + 1
         if hn == 10 then
+          if hdr[7] == 1 and (not MV.found or hdr[6] == MV.sys) then   -- the autopilot's sequence
+            local D = C.diag
+            if D.mseq then
+              local gap = (hdr[5] - D.mseq - 1) % 256
+              if gap < 128 then D.mlost, D.mtot = D.mlost + gap, D.mtot + gap + 1 end
+            end
+            D.mseq = hdr[5]
+          end
           local len, signed = hdr[2], hdr[3] % 2 == 1
           local m = (hdr[9] == 0 and hdr[10] == 0) and hdr[8] or -1
           if not signed and (m == 22 or m == 0) then
@@ -653,6 +671,12 @@ return function(io)
 
   local function timeout(set)
     if link == "SPORT" then return set and 3 or 1.5 end
+    if link == "MAVLINK" and not set then
+      -- 3x the answer time measured on this link (2-8 s): at 50 Hz answers come in well under a
+      -- second, at 19 Hz they can take seconds behind the telemetry stream (OmniDeck 1.0.1)
+      local a = C.ans.avg
+      return a and math.max(2, math.min(8, 3 * a)) or 3.5
+    end
     return (set and 4 or 2.5) + (link == "MAVLINK" and 1 or 0)
   end
   local function tries() return link == "MAVLINK" and 4 or (link == "SPORT" and 2 or 3) end
@@ -660,6 +684,13 @@ return function(io)
   local function nextRead()
     if qOn == nil then return "Q_ENABLE" end
     if not rows or edit then return nil end
+    if link == "MAVLINK" then   -- an n/a row may be an answer lost on the way: once more after 10 s
+      local now = clock()
+      for i = 1, #rows do
+        local nm = rows[i][1]
+        if vals[nm] == false and now - (naAt[nm] or now) >= 10 then vals[nm], txt[nm], naAt[nm] = nil, nil, nil end
+      end
+    end
     local r = rows[sel]
     if r and vals[r[1]] == nil then return r[1] end
     for i = vTop, math.min(#rows, vTop + vN - 1) do if vals[rows[i][1]] == nil then return rows[i][1] end end
@@ -668,7 +699,7 @@ return function(io)
   end
 
   local function readReq(name)
-    pend = { name = name, tries = 0 }
+    pend = { name = name, tries = 0, t0 = clock() }
     send(REQ_READ, name)
   end
 
@@ -695,7 +726,8 @@ return function(io)
       answered, silent, quietAt = false, 0, nil
     end
     if link == "MAVLINK" then
-      for _ = 1, 8 do
+      -- while an answer is awaited, more frames per update (it waits behind the telemetry stream)
+      for _ = 1, (pend or saveReq or #out > 0) and 16 or 8 do
         if io.busy and io.busy() then break end
         local d = table.remove(envQ, 1)
         if not d then break end
@@ -869,8 +901,20 @@ return function(io)
   function C.diagText()
     local D, now = C.diag, clock()
     local function ago(t) return t < 0 and "-" or string.format("%.0fs", now - t) end
-    return string.format("CRSF %d (AP %d, native %d) last AP %s  S.Port %d  mLRS %d",
-      D.cr, D.crPt, D.crNat, ago(seenCr), D.sp, D.env)
+    return string.format("CRSF %d (AP %d, native %d) last AP %s  S.Port %d  mLRS %d%s",
+      D.cr, D.crPt, D.crNat, ago(seenCr), D.sp, D.env, C.lostText())
+  end
+  -- "  lost 3%" (share of the autopilot's MAVLink packets that never arrived), "" before any
+  function C.lostText()
+    local D = C.diag
+    if D.mtot < 20 then return "" end
+    return string.format("  lost %d%%", floor(100 * D.mlost / D.mtot + 0.5))
+  end
+  -- "answers 12 avg 0.4 max 1.2 s" (mLRS parameter answer times), "" before any
+  function C.ansText()
+    local A = C.ans
+    if A.n == 0 then return "" end
+    return string.format("answers %d avg %.1f max %.1f s", A.n, A.sum / A.n, A.max)
   end
   function C.debug()
     return string.format("%s tx%d rx%d bad%d q%d %s", tostring(link), C.stats.tx, C.stats.rx, C.stats.bad, #out,

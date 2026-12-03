@@ -205,6 +205,14 @@ def run(ver, kind):
     R.until(lambda: R.val('RTL_ALTITUDE') is not None, 30)
     check(R.val('RTL_ALTITUDE') is False, 'RTL_ALTITUDE n/a (FC lacks it): %r' % R.val('RTL_ALTITUDE'))
     check(C.text(R.rows()[0]) == 'n/a', 'n/a text')
+    if kind == 'mlrs':
+        # OmniDeck 1.0.1's mLRS speed-ups: answer times measured, an n/a row asked again after 10 s
+        check(C.ans.n > 5 and C.ans.avg is not None and C.ansText().startswith('answers'), 'answer times: %s' % C.ansText())
+        check(isinstance(C.lostText(), str), 'lost text %r' % C.lostText())
+        ok = R.until(lambda: R.val('RTL_ALTITUDE') is None, 60)
+        check(ok, 'n/a row asked again by itself on mLRS (after 10 s)')
+        R.until(lambda: R.val('RTL_ALTITUDE') is not None, 30)
+        check(R.val('RTL_ALTITUDE') is False, 'still n/a after the second ask')
 
     # armed: view only, PID with Air edits
     R.ap.armed = True
