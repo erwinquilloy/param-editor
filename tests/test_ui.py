@@ -186,9 +186,11 @@ def mono(ver, w):
     check(U.key('back') is False, 'bw RTN leaves')
 
 
-def edgetx_entry(ver):
-    """ParamEd.lua from dist/ with EdgeTX stubs: S.Port answers from the fake FC."""
-    print('edgetx entry lua%d' % ver)
+def edgetx_entry(ver, notable=False):
+    """ParamEd.lua from dist/ with EdgeTX stubs: S.Port answers from the fake FC.
+    notable: as the TX12 MK2 / TX16S (EdgeTX 2.12.x) run it, without Lua's table library, with a
+    settings.txt on the card and EdgeTX's io.read(file, n) (0.3.0 stopped there: 'field concat')."""
+    print('edgetx entry lua%d%s' % (ver, ' no table library + settings.txt' if notable else ''))
     R = Rig(ver, 'sport')
     L = R.L
     G = L.globals()
@@ -207,6 +209,17 @@ def edgetx_entry(ver):
               sizeText = function(s, f) return #s * 9, 20 end }
       io = io or {}
     ''')
+    settings = os.path.join(root, 'SCRIPTS', 'PARAMED', 'settings.txt')
+    if notable:
+        with open(settings, 'w') as f: f.write('source=AUTO' + chr(10))
+        L.execute('''
+          local rio = io
+          io = { open = function(p, m) return rio.open(ROOTDIR .. p, m) end,
+                 read = function(f, n) return f:read(n) end,
+                 write = function(f, s) return f:write(s) end,
+                 close = function(f) return f:close() end }
+          table = nil
+        ''')
     G.sportTelemetryPush = lambda phys, prim, app, val: (R.ap.uplink(int(app), int(val) & 0xFFFFFFFF), True)[1]
     queue = []
     def pop():
@@ -239,6 +252,9 @@ def edgetx_entry(ver):
         check(r == 0, 'run returns 0')
     tool.run(4, None); tool.run(4, None)
     check(tool.run(4, None) == 1, 'EXIT on tab list leaves the tool')
+    if notable:
+        check(G.table is not None and G.table.concat is not None, 'table.concat filled in')
+        os.remove(settings)
 
 
 def edgetx_shared_queue(entry_path=None, label='built'):
@@ -399,6 +415,7 @@ for ver in (52, 54):
     mono(ver, 128)
 mono(52, 212)
 edgetx_entry(52)
+edgetx_entry(52, notable=True)
 check(edgetx_shared_queue(), 'EdgeTX shared queue, ELRS model, Auto: reads TECS, never blocked')
 ethos_entry()
 f = test_core.fails
