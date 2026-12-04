@@ -16,7 +16,7 @@ Read and change flight controller settings from an EdgeTX or Ethos radio, withou
   - PX4 1.17: copter FLIGHT, TKO/LAND, RETURN, FAILSAFE, BATTERY, RATE PID, ATTITUDE; plane FLIGHT, TECS, LAUNCH, LANDING, RETURN, FAILSAFE, BATTERY, RATE PID, ATTITUDE; a VTOL both (hover groups as MC ...). Option names with PX4's gaps; whole numbers saved as PX4's INT32.
   - INAV 9.1+: FLIGHT, LAUNCH, NAV THR, RTH, LANDING, MISSION, FW PID, MC PID, with INAV's own limits and option names.
   - Betaflight 4.5 / 2025.12 / 2026.6: PID, FF D (incl. feedforward smoothing, jitter, boost), TUNE (anti gravity, I-term relax cutoff, TPA, throttle boost, dynamic idle, motor output limit, vbat sag, thrust linear, angle limit), RATES (labels follow the rates type, throttle limit), FILTERS, for the active profile.
-- **Your own list:** the **Parameter list** row switches between **Auto** (the built-in lists) and **User**: only the rows you put in `params.txt`, one part per flight controller / vehicle (`@plane`, `@copter`, `@rover`, `@px4_copter`, `@px4_plane`, `@inav`, `@bf`). The same file format as [OmniDeck](https://github.com/erwinquilloy/OmniDeck#your-own-list-paramstxt-params-page--user)'s, so one file works in both. The zip has a starter `params.txt` (short lists, rows off) and `params_example.txt` (every built-in list).
+- **Your own list:** the **Parameter list** row switches between **Auto** (the built-in lists) and **User**: only the rows you put in `params.txt`, one part per flight controller / vehicle (`@plane`, `@copter`, `@rover`, `@px4_copter`, `@px4_plane`, `@inav`, `@bf`). The same file format as OmniDeck 1.0.1's, so one file works in both. The zip has a starter `params.txt` (short lists, rows off) and `params_example.txt` (every built-in list). See [Your own list](#your-own-list-paramstxt).
 - **Safety:** one request at a time; saves verified by read-back and never repeated automatically; view-only while armed unless Air edits is on (OFF again each time the tool opens). INAV and Betaflight changes are stored (EEPROM) only when the flight controller says it is disarmed.
 
 The INAV and Betaflight support is the same as [OmniDeck](https://github.com/erwinquilloy/OmniDeck)'s PARAMS page.
@@ -27,6 +27,46 @@ From the [releases page](https://github.com/erwinquilloy/param-editor/releases):
 
 - **ArduPilot over ELRS / TBS (CRSF) needs ArduPlane Stratos v2.2.1 or later:** [releases](https://github.com/erwinquilloy/ardupilot/releases). Upstream ArduPilot: S.Port / F.Port and mLRS work as they are; parameters over CRSF wait on [ArduPilot#35160](https://github.com/ArduPilot/ardupilot/pull/35160).
 - **INAV 9.0.x** answers the setting requests without the values over the radio link (fixed in 9.1): update to 9.1 or later.
+
+## Your own list: params.txt
+
+With **Parameter list = User** (a row on the tab list: wheel to it and ENTER, or tap it) the editor shows **only the rows you put in `params.txt`**, for a short list of what you change at the field. One file covers every model and flight controller: it has one part each, and the editor uses the part for what is connected. A flight controller or vehicle with no rows in the file keeps its built-in list, and the tab list says so. With **Auto** the file is not read.
+
+**Where:** `/SCRIPTS/PARAMED/params.txt` on EdgeTX, `/scripts/parameditor/params.txt` on Ethos. The zip has a starter `params.txt` (a short list per part, every row switched off with `#`) and, next to it, `params_example.txt` with every built-in list in the same format, to copy rows from.
+
+1. Connect the radio to the PC (USB, SD card mode) and open `params.txt` in a text editor.
+2. Under the line for your aircraft (`@plane`, `@copter` ...), take the `#` off the rows you want, or copy rows from the same part of `params_example.txt`. Delete what you don't need.
+3. Save, disconnect, open the editor and set **Parameter list = User**. The file is read when the list is made: after editing it, leave the editor and open it again.
+
+```
+@plane
+[FIELD]
+AIRSPEED_CRUISE | Cruise speed
+TRIM_THROTTLE | Cruise throttle
+RTL_ALTITUDE | RTL altitude | 5
+
+[TUNE]
+PTCH_TRIM_DEG | Pitch trim
+RLL_RATE_P | Roll P
+
+@px4_plane
+[RETURN]
+RTL_RETURN_ALT | Return alt | 5
+NAV_RCL_ACT | RC loss
+```
+
+| Line | Meaning |
+| --- | --- |
+| `@plane` | The rows below are for one flight controller or vehicle: `@plane` (ArduPlane, QuadPlane), `@copter` (ArduCopter, helicopters), `@rover` (Rover, boats), `@px4_copter`, `@px4_plane` (a PX4 VTOL reads `@px4_plane`, then `@px4_copter`), `@inav`, `@bf`. Rows before any `@` line are the plane's |
+| `[TAB]` | The rows below go to this tab, in the file's order. At most 14 tabs of 12 characters |
+| `NAME \| label \| step \| min \| max \| unit \| options` | One row. Only `NAME` is needed (ArduPilot / PX4 16 characters; INAV and Betaflight by their CLI name) |
+| `# ...` | A comment |
+
+- **A name from the built-in list keeps what it has:** option names, range and editor (the `ARMING_SKIPCHK` check list, for example). A label, step or unit on the line replaces its own; ArduPilot and PX4 rows also take min / max.
+- **Other names:** ArduPilot and INAV read them as they are and check the range themselves. **PX4 checks no ranges:** give a PX4 row its step, min and max, and option rows `value:name` pairs. **Betaflight** has only its own settings over the radio link: other names are skipped.
+- **Limits:** 100 rows per part. While armed, **Air edits** ON lets any row be saved.
+- **Coming from 0.2.x:** `custom.txt` / `custom_inav.txt` and the CUSTOM tab are gone: move their rows under `@plane` (or your vehicle's part) and `@inav`.
+- **Updating:** copying a new zip replaces `params.txt` with the starter. Keep a copy of yours and put it back.
 
 ## Versions
 
