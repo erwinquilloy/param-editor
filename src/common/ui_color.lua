@@ -48,6 +48,7 @@ return function(C, title)
     for i = 1, #t do items[i] = t[i] end
     items[#items + 1] = "@fc"
     items[#items + 1] = "@src"
+    items[#items + 1] = "@list"
     items[#items + 1] = "@air"
     items[#items + 1] = "@ver"
     return items
@@ -97,6 +98,7 @@ return function(C, title)
         local it = items[tabSel]
         if it == "@air" then C.airEdits = not C.airEdits
         elseif it == "@src" then C.nextSource()
+        elseif it == "@list" then C.toggleList()
         elseif it == "@ver" or it == "@fc" then -- nothing to open
         elseif it then openTab(it) end
       elseif k == "back" then return false end
@@ -213,6 +215,10 @@ return function(C, title)
         g.text(12, ty, "Telemetry", "m", col.tx)
         g.text(g.W - 12, ty, fit(g, srcText(), "m", g.W - 40 - g.textW("Telemetry", "m")), "m", col.warn, "r")
         box(0, y, g.W, rh, function() tabSel = i C.nextSource() end)
+      elseif it == "@list" then   -- Auto: the built-in lists; User: params.txt (your own list)
+        g.text(12, ty, "Parameter list", "m", col.tx)
+        g.text(g.W - 12, ty, C.listMode == "USER" and "User (params.txt)" or "Auto (built in)", "m", col.warn, "r")
+        box(0, y, g.W, rh, function() tabSel = i C.toggleList() end)
       elseif it == "@air" then
         g.text(12, ty, "Air edits (save while armed)", "m", col.tx)
         g.text(g.W - 12, ty, C.airEdits and "ON" or "OFF", "m", C.airEdits and col.warn or col.dim, "r")

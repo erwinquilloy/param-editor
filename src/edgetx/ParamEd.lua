@@ -8,7 +8,7 @@ local toolName = "TNS|OmniDeck Params|TNE"
     INAV 9.1+, Betaflight 4.5 - 2026.6  MSP over ELRS / Crossfire, S.Port / F.Port or mLRS
   The code is in /SCRIPTS/PARAMED/: pick.lua (which engine), core.lua (ArduPilot), mspcore.lua (INAV,
   Betaflight), list.lua / ilist.lua / bflist.lua (the tabs), ui_color.lua
-  (colour screens, touch) or ui_bw.lua (128x64 / 212x64). custom.txt there adds a CUSTOM tab;
+  (colour screens, touch) or ui_bw.lua (128x64 / 212x64). params.txt there is your own list (Parameter list = User);
   settings.txt keeps the telemetry source.
   EdgeTX pauses telemetry scripts while a tool runs, so this one reads the telemetry queues itself.
 ]]
@@ -44,7 +44,7 @@ local ROOT = "/SCRIPTS/PARAMED/"
 -- the title bar: the full name where it fits; a 128-pixel screen (TX12) has room for about 16 letters
 -- beside the memory figure, so it shows the tool list's name
 local TITLE = (LCD_W or 480) > 160 and "OmniDeck Param Editor" or "OmniDeck Params"
-local VERSION = "0.2.1"
+local VERSION = "0.3.0"
 local C, U, err = nil, nil, nil
 local colour = false
 local base = getTime()
@@ -68,18 +68,24 @@ local IO = {
   version = VERSION,
   loadCore = function() return load("core.lua") end,
   loadMsp = function() return load("mspcore.lua") end,
-  loadList = function() return load("list.lua") end,
+  loadList = function(kind) return load(({ copter = "clist.lua", rover = "rlist.lua", px4copter = "px4c.lua", px4plane = "px4p.lua", px4vtol = "px4v.lua" })[kind] or "list.lua") end,
   loadInav = function() return load("ilist.lua") end,
   loadBf = function() return load("bflist.lua") end,
-  customPath = ROOT .. "custom.txt",
-  inavCustomPath = ROOT .. "custom_inav.txt",
+  paramsPath = ROOT .. "params.txt",
+  loadUlist = function() return load("ulist.lua") end,
   settingsPath = ROOT .. "settings.txt",
   readFile = function(path)
     local f = io.open(path, "r")
     if not f then return nil end
-    local s = io.read(f, 4096)
+    -- in pieces: one read returns at most what was asked (params.txt can be ~20 KB)
+    local parts = {}
+    for _ = 1, 16 do
+      local s = io.read(f, 4096)
+      if not s or #s == 0 then break end
+      parts[#parts + 1] = s
+    end
     io.close(f)
-    return s
+    return #parts > 0 and table.concat(parts) or nil
   end,
   writeFile = function(path, s)
     local f = io.open(path, "w")
@@ -109,7 +115,8 @@ local function init()
   local ok, e = pcall(function()
     colour = lcd.RGB ~= nil and (LCD_W or 0) >= 320
     local ui = colour and "ui_color.lua" or "ui_bw.lua"
-    precompile({ "pick.lua", "core.lua", "list.lua", "mspcore.lua", "ilist.lua", "bflist.lua", ui })
+    precompile({ "pick.lua", "core.lua", "list.lua", "clist.lua", "rlist.lua", "px4c.lua", "px4p.lua",
+      "px4v.lua", "ulist.lua", "mspcore.lua", "ilist.lua", "bflist.lua", ui })
     C = load("pick.lua")(IO)
     if type(PARAMED_TEST) == "table" then PARAMED_TEST.C = C end   -- off-radio tests only
     U = load(ui)(C, TITLE)

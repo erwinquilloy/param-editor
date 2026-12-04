@@ -21,6 +21,10 @@
                        goes out every 2 s on CRSF, so the bridge has heard the radio (ELRS and
                        Crossfire ignore the frame type).
 
+  The list follows the vehicle: MAV_TYPE from the bridge HEARTBEAT or passthrough 0x5007 (frame type),
+  ArduCopter / Rover / ArduPlane (anything else); PX4 (HEARTBEAT autopilot 12, mLRS only) gets its own
+  copter / plane / VTOL list, its whole-number parameters read and written byte for byte (INT32).
+
   PARAM_REQUEST_READ 20 / PARAM_SET 23 -> PARAM_VALUE 22 (float32 value, name). Over MAVlite a name
   the FC doesn't have gets only the text "Param read failed (NAME)"; over MAVLink nothing (n/a after
   the tries).
@@ -34,8 +38,11 @@
     clock()               seconds
     push(f)               send one frame, false if the radio can't take it now (tried again later)
                           f.sp: S.Port { sp = true, appId, value }   f.cmd: CRSF { cmd, data }
-    loadList()            the tab list module (list.lua): function(tab) -> rows, and .GROUPS
-    readFile(path)        the file's text or nil (CUSTOM tab io.customPath, settings io.settingsPath)
+    loadList(kind)        the tab list module for "plane" (list.lua), "copter" (clist.lua), "rover"
+                          (rlist.lua), "px4copter" (px4c.lua), "px4plane" (px4p.lua), "px4vtol"
+                          (px4v.lua): function(tab) -> rows, and .GROUPS, .QG
+    readFile(path)        the file's text or nil (params.txt io.paramsPath, settings io.settingsPath)
+    loadUlist()           ulist.lua (only with Parameter list = User)
     writeFile(path, s)    optional: keeps the telemetry source choice (io.settingsPath)
     busy()                optional: true when this update has used enough CPU (EdgeTX getUsage)
   The platform hands every frame over: C.sport(primId, appId, value), C.crsf(cmd, data).
@@ -108,6 +115,19 @@ local BITS = { { 1, "Barometer" }, { 2, "Compass" }, { 3, "GPS lock" }, { 4, "IN
 local ALL_MASK = 0
 for _, b in ipairs(BITS) do ALL_MASK = ALL_MASK + 2 ^ b[1] end
 local function skipped(v, bit) return v == -1 or (v >= 0 and floor(v / 2 ^ bit) % 2 == 1) end
+-- PX4 sends a whole-number parameter's int32 as the value's four bytes (MAV_PARAM_TYPE 1-6)
+local function i32(b0, b1, b2, b3)
+  local v = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+  if v >= 2147483648 then v = v - 4294967296 end
+  return v
+end
+local function i2b(v)
+  v = floor(v + 0.5)
+  if v < 0 then v = v + 4294967296 end
+  return { v % 256, floor(v / 256) % 256, floor(v / 65536) % 256, floor(v / 16777216) % 256 }
+end
+-- MAV_TYPE -> the list: ArduCopter (quad, coax, heli, hexa, octo, tri, dodeca, deca), Rover (rover, boat)
+local COPTER_T = { [2] = true, [3] = true, [4] = true, [13] = true, [14] = true, [15] = true, [29] = true, [35] = true }
 local function skipCount(v)
   local n = 0
   for _, b in ipairs(BITS) do if skipped(v, b[1]) then n = n + 1 end end
@@ -123,10 +143,18 @@ return function(io)
   C.SOURCES = { "AUTO", "SPORT", "CRSF", "MAVLINK" }
   C.SOURCE_NAME = { AUTO = "Auto", SPORT = "S.Port / F.Port", CRSF = "ELRS / TBS (CRSF)", MAVLINK = "mLRS (MAVLink)" }
   C.source = "AUTO"
+  -- Parameter list: AUTO the built-in lists, USER params.txt's part for the FC / vehicle (ulist.lua)
+  C.listMode = "AUTO"
   do
     local t = io.readFile and io.settingsPath and io.readFile(io.settingsPath)
     local v = t and string.match(t, "source=(%u+)")
     if v and C.SOURCE_NAME[v] then C.source = v end
+    if t and string.match(t, "list=USER") then C.listMode = "USER" end
+  end
+  local function saveSettings()
+    if io.writeFile and io.settingsPath then
+      pcall(io.writeFile, io.settingsPath, "source=" .. C.source .. "\nlist=" .. C.listMode .. "\n")
+    end
   end
   C.msgs = {}                       -- last status texts { text, sev }
   C.stats = { tx = 0, rx = 0, bad = 0 }
@@ -139,9 +167,11 @@ return function(io)
   local seenCrNat = -100
   local NATIVE = { [0x02] = true, [0x07] = true, [0x08] = true, [0x09] = true, [0x1E] = true, [0x21] = true }
   -- what came in: shown on the "No ... telemetry" screen (frames since the tool opened)
-  C.diag = { cr = 0, crPt = 0, crNat = 0, sp = 0, spPt = 0, env = 0, lost = 0 }
+  C.diag = { cr = 0, crPt = 0, crNat = 0, sp = 0, spPt = 0, env = 0, lost = 0, mlost = 0, mtot = 0 }
+  -- parameter answers (mLRS): count, sum, longest, last, smoothed (s), from the first ask of a row
+  C.ans = { n = 0, sum = 0, max = 0, last = 0, avg = nil }
   local function crAlive(now) return now - seenCr < 3 or (now - seenCrNat < 3 and now - seenCr < 30) end
-  local function heard(t) lastRx = t C.fc = "ArduPilot" end
+  local function heard(t) lastRx = t C.fc = C.px4 and "PX4" or "ArduPilot" end
   function C.alive() return clock() - lastRx < 3 end
   function C.fcText() return C.fc or "-" end   -- the tab list's "Flight controller" row
 
@@ -187,9 +217,9 @@ return function(io)
     if link == "MAVLINK" then
       if msgid == REQ_READ then   -- index -1, target, name[16]
         mavQueue(20, name16(name, { 0xFF, 0xFF, MV.sys, MV.comp }))
-      else                        -- value, target, name[16], type REAL32
+      else                        -- value, target, name[16], type (REAL32, or PX4's own: INT32)
         local t = name16(name, { vb[1], vb[2], vb[3], vb[4], MV.sys, MV.comp })
-        t[#t + 1] = 9
+        t[#t + 1] = vb.ty or 9
         mavQueue(23, t)
       end
       return
@@ -230,11 +260,11 @@ return function(io)
 
   -- ---------------------------------------------------------------- values
   local vals, vbs, txt = {}, {}, {}  -- name -> value (false: n/a), its 4 bytes as a string, shown text
+  local ptype = {}                   -- name -> MAV_PARAM_TYPE (PX4: whole numbers are INT32, 6)
   local qOn = nil                    -- Q_ENABLE: nil not read yet, true / false
   local LISTMOD = nil
   local GROUPS, QG = {}, {}
-  local custom = nil                 -- CUSTOM tab rows (custom.txt), nil: none
-  C.customInfo = nil                 -- "n rows" / "line 3?" for the tab list
+  C.customInfo = nil                 -- the list line under the tab list ("Your list: ...", or why not)
 
   local function fmt(r, v)
     if v == nil then return "..." end
@@ -246,8 +276,9 @@ return function(io)
     end
     if r[8] then
       local i, k = floor(v + 0.5), 0
+      local vs = r[10]   -- the options' values when they have gaps (PX4), else 0, 1, 2 ...
       for o in string.gmatch(r[8], "[^|]+") do
-        if k == i then return o end
+        if (vs and vs[k + 1] or k) == i then return o end
         k = k + 1
       end
       return tostring(i)
@@ -258,7 +289,7 @@ return function(io)
   end
   C.fmt = fmt
 
-  -- CUSTOM rows: the value's own decimals (up to 4) give the step until the file says otherwise
+  -- rows not built in (your own list): the value's own decimals (up to 4) give the step until the file says otherwise
   local function autoStep(r, v)
     if not r.free then return end
     local d = 0
@@ -271,8 +302,10 @@ return function(io)
   end
 
   local tab, rows, rowsBy = nil, nil, {}
+  local naAt = {}   -- name -> when it went n/a (mLRS: asked again after 10 s)
   local function setVal(name, v, bytes)
     vals[name], vbs[name] = v, bytes
+    if v == false then naAt[name] = clock() end
     local r = rowsBy[name]
     if r and v then autoStep(r, v) end
     txt[name] = r and fmt(r, v) or nil
@@ -295,9 +328,16 @@ return function(io)
     local name = string.char(unpack(b, 5, n))
     if name ~= "Q_ENABLE" and not rowsBy[name] then return end   -- another tab, or a GCS's request
     local bytes = string.char(b[1], b[2], b[3], b[4])
-    local v = b2f(b[1], b[2], b[3], b[4])
+    if b.ty then ptype[name] = b.ty end
+    local v = (C.px4 and b.ty and b.ty <= 6) and i32(b[1], b[2], b[3], b[4]) or b2f(b[1], b[2], b[3], b[4])
     setVal(name, v, bytes)
     if pend and pend.name == name then
+      if not pend.set and not pend.check and pend.t0 then
+        local A, dt = C.ans, clock() - pend.t0
+        A.n, A.sum, A.last = A.n + 1, A.sum + dt, dt
+        if dt > A.max then A.max = dt end
+        A.avg = A.avg and (A.avg * 0.7 + dt * 0.3) or dt
+      end
       local want = pend.set or pend.check
       if want then
         if want == bytes then phase("Saved and verified", "ok")
@@ -374,6 +414,9 @@ return function(io)
       if appId == 0x5001 then
         local lo = split32(value)
         C.armed = floor(lo / 256) % 2 == 1
+      elseif appId == 0x5007 then   -- parameter 1 = frame type (MAV_TYPE)
+        local lo, hi = split32(value)
+        if floor(hi / 256) == 1 then C.frame = (hi % 256) * 65536 + lo end
       elseif appId == 0x5000 then
         onText(split32(value))
       end
@@ -384,7 +427,12 @@ return function(io)
   local envQ = {}
   local feed            -- the MAVLink reader, defined below
   local envSeq          -- last mLRS bridge frame sequence (0-15), for the lost count
-  local function value5001(appLo, appHi, v1) if appLo == 0x01 and appHi == 0x50 then C.armed = v1 % 2 == 1 end end
+  -- passthrough value bytes b0-b3 of appId (lo, hi): 0x5001 armed, 0x5007 parameter 1 = MAV_TYPE
+  local function value5001(appLo, appHi, b0, b1, b2, b3)
+    if appHi ~= 0x50 then return end
+    if appLo == 0x01 then C.armed = b1 % 2 == 1
+    elseif appLo == 0x07 and b3 == 1 then C.frame = b0 + b1 * 256 + b2 * 65536 end
+  end
   function C.crsf(cmd, d)
     if not d then return end
     local now = clock()
@@ -440,12 +488,12 @@ return function(io)
       seenCr = now
       heard(now)
       if k == 0xF0 and #d >= 7 then
-        value5001(d[2], d[3], d[5])
+        value5001(d[2], d[3], d[4], d[5], d[6], d[7])
       elseif k == 0xF2 then
         for i = 0, math.min((d[2] or 0) - 1, 9) do
           local b = 3 + 6 * i
           if d[b + 5] == nil then break end
-          value5001(d[b], d[b + 1], d[b + 3])
+          value5001(d[b], d[b + 1], d[b + 2], d[b + 3], d[b + 4], d[b + 5])
         end
       elseif k == 0xF1 and #d >= 3 then
         local t = string.char(unpack(d, 3, #d))
@@ -460,8 +508,10 @@ return function(io)
   local function u8(b, i) return b[i] or 0 end   -- MAVLink 2 leaves out trailing zero bytes
   local function mavMessage(id, b, sys, comp)
     if id == 0 then
-      if u8(b, 6) == 3 and comp == 1 and (not MV.found or sys == MV.sys) then   -- autopilot ArduPilotMega
+      local ap = u8(b, 6)   -- autopilot: 3 ArduPilotMega, 12 PX4
+      if (ap == 3 or ap == 12) and comp == 1 and (not MV.found or sys == MV.sys) then
         MV.sys, MV.comp, MV.found = sys, comp, true
+        C.px4, C.frame = ap == 12, u8(b, 5)
         C.armed = u8(b, 7) >= 128                                             -- base_mode SAFETY_ARMED
         heard(clock())
       end
@@ -474,6 +524,7 @@ return function(io)
       if c == 0 then break end
       nb[#nb + 1] = c
     end
+    nb.ty = u8(b, 25)   -- MAV_PARAM_TYPE
     if link == "MAVLINK" then handle(22, nb) end
   end
   -- packets run across frames: header (10 bytes), then the body read or skipped
@@ -495,6 +546,14 @@ return function(io)
         hdr[hn] = data[i]
         i = i + 1
         if hn == 10 then
+          if hdr[7] == 1 and (not MV.found or hdr[6] == MV.sys) then   -- the autopilot's sequence
+            local D = C.diag
+            if D.mseq then
+              local gap = (hdr[5] - D.mseq - 1) % 256
+              if gap < 128 then D.mlost, D.mtot = D.mlost + gap, D.mtot + gap + 1 end
+            end
+            D.mseq = hdr[5]
+          end
           local len, signed = hdr[2], hdr[3] % 2 == 1
           local m = (hdr[9] == 0 and hdr[10] == 0) and hdr[8] or -1
           if not signed and (m == 22 or m == 0) then
@@ -526,61 +585,75 @@ return function(io)
   end
 
   -- ---------------------------------------------------------------- tabs
+  -- which list: PX4's by its type; ArduPilot's from the MAV_TYPE, the plane list (1.0's) for
+  -- anything else and when no type came within 6 s of the first frame
+  local LISTKIND, firstHeard = nil, nil
+  local function vehicleKind(now)
+    local f = C.frame
+    if C.px4 then
+      if f == 1 then return "px4plane" end
+      if f and f >= 19 and f <= 25 then return "px4vtol" end
+      return "px4copter"
+    end
+    if f == nil then
+      firstHeard = firstHeard or (C.fc and now) or nil
+      if firstHeard and now - firstHeard >= 6 then return "plane" end
+      return nil
+    end
+    if COPTER_T[f] then return "copter" end
+    if f == 10 or f == 11 then return "rover" end
+    return "plane"
+  end
+  -- Parameter list = User: params.txt's part for this vehicle is the whole list (ulist.lua); the
+  -- built-in list where it has none (and the tab list says so)
+  local PARTS = { plane = { { "plane", "" } }, copter = { { "copter", "" } }, rover = { { "rover", "" } },
+    px4copter = { { "px4_copter", "" } }, px4plane = { { "px4_plane", "" } },
+    px4vtol = { { "px4_plane", "" }, { "px4_copter", "MC " } } }
   local function listMod()
     if not LISTMOD then
-      LISTMOD = io.loadList()
-      GROUPS, QG = LISTMOD.GROUPS, LISTMOD.QG
+      local kind = LISTKIND or "plane"
+      LISTMOD = io.loadList(kind)
+      C.customInfo = nil
+      if C.listMode == "USER" then
+        local text = io.readFile and io.paramsPath and io.readFile(io.paramsPath)
+        local parts, res, info = PARTS[kind], nil, nil
+        if text and io.loadUlist then
+          local base = LISTMOD
+          local ok, U = pcall(io.loadUlist)
+          if ok and type(U) == "function" then
+            res, info = U(text, parts, function(fn)
+              for _, g in ipairs(base.GROUPS) do for _, r in ipairs(base.rows(g)) do fn(r) end end
+            end, { up = true, ni = 1, new = true, minmax = true, opts = C.px4 })
+          end
+        end
+        if res then LISTMOD, C.customInfo = res, info
+        else C.customInfo = "params.txt has no @" .. parts[1][1] .. " part: built-in list" end
+        collectgarbage()
+      end
+      GROUPS, QG = LISTMOD.GROUPS, LISTMOD.QG or {}
     end
     return LISTMOD
   end
-
-  -- custom.txt: one parameter per line, "NAME" or "NAME, label, min, max, step"
-  -- (anything after the name may be left out; # starts a comment)
-  local function readCustom()
-    custom = nil
-    local text = io.readFile and io.customPath and io.readFile(io.customPath)
-    if not text then C.customInfo = nil return end
-    local list, ln, bad = {}, 0, nil
-    for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-      ln = ln + 1
-      line = string.gsub(line, "#.*$", "")
-      line = string.gsub(line, "\r", "")
-      local f = {}
-      for x in string.gmatch(line .. ",", "([^,]*),") do f[#f + 1] = string.match(x, "^%s*(.-)%s*$") end
-      local name = f[1] and string.upper(f[1]) or ""
-      if name ~= "" then
-        if #name > 16 or not string.match(name, "^[A-Z0-9_]+$") then bad = bad or ln
-        else
-          local mn, mx, stp = tonumber(f[3] or ""), tonumber(f[4] or ""), tonumber(f[5] or "")
-          local r = { name, (f[2] and f[2] ~= "") and f[2] or name, "", mn, mx, stp or 1, nil, free = true }
-          if stp then
-            r.st = stp
-            local frac = string.match(string.format("%.4f", stp), "%.(%d+)$") or ""
-            r.dec = #(string.gsub(frac, "0+$", ""))
-            r[7] = r.dec
-          end
-          if #list < 40 then list[#list + 1] = r end
-        end
-      end
-    end
-    if #list > 0 then custom = list end
-    C.customInfo = bad and ("custom.txt line " .. bad .. "?") or nil
+  -- the "Parameter list" row: Auto <-> User, kept in settings.txt; the list is made again
+  function C.toggleList()
+    C.listMode = C.listMode == "USER" and "AUTO" or "USER"
+    saveSettings()
+    LISTKIND = nil
   end
+  C.listKind = function() return LISTKIND end
 
   local GV = {}
   local function buildTabs()
     listMod()
     GV = {}
     for _, g in ipairs(GROUPS) do if not QG[g] or qOn == true then GV[#GV + 1] = g end end
-    if custom then GV[#GV + 1] = "CUSTOM" end
   end
   function C.tabs() return GV end
 
   function C.open(g)
     rows = nil
     collectgarbage()
-    if g == "CUSTOM" then rows = custom or {}
-    else rows = listMod().rows(g) or {} end
+    rows = listMod().rows(g) or {}
     -- only this tab's values are kept (and Q_ENABLE): another tab is read again when opened
     local q, qb = vals.Q_ENABLE, vbs.Q_ENABLE
     vals, vbs, txt, rowsBy, prefAt = { Q_ENABLE = q }, { Q_ENABLE = qb }, {}, {}, {}
@@ -643,6 +716,7 @@ return function(io)
       return { "Waiting for the flight controller", "ArduPilot, INAV 9.1+ or", "Betaflight 4.5 to 2026.6" }
     end
     if not C.alive() then return { "No telemetry" } end
+    if not LISTKIND then return { "Reading the vehicle type", "ArduPilot sends it with", "the telemetry" } end
     if quietAt then
       if link == "MAVLINK" then return { "No answer", "mLRS bridge on, no", "parameter answers yet" } end
       if link == "CRSF" then return { "No answer", "ELRS / TBS needs ArduPlane", "Stratos v2.2.1 or later", "(or mLRS: cbridge)" } end
@@ -653,13 +727,27 @@ return function(io)
 
   local function timeout(set)
     if link == "SPORT" then return set and 3 or 1.5 end
+    if link == "MAVLINK" and not set then
+      -- 3x the answer time measured on this link (2-8 s): at 50 Hz answers come in well under a
+      -- second, at 19 Hz they can take seconds behind the telemetry stream (OmniDeck 1.0.1)
+      local a = C.ans.avg
+      return a and math.max(2, math.min(8, 3 * a)) or 3.5
+    end
     return (set and 4 or 2.5) + (link == "MAVLINK" and 1 or 0)
   end
   local function tries() return link == "MAVLINK" and 4 or (link == "SPORT" and 2 or 3) end
 
   local function nextRead()
+    if not LISTKIND then return nil end
     if qOn == nil then return "Q_ENABLE" end
     if not rows or edit then return nil end
+    if link == "MAVLINK" then   -- an n/a row may be an answer lost on the way: once more after 10 s
+      local now = clock()
+      for i = 1, #rows do
+        local nm = rows[i][1]
+        if vals[nm] == false and now - (naAt[nm] or now) >= 10 then vals[nm], txt[nm], naAt[nm] = nil, nil, nil end
+      end
+    end
     local r = rows[sel]
     if r and vals[r[1]] == nil then return r[1] end
     for i = vTop, math.min(#rows, vTop + vN - 1) do if vals[rows[i][1]] == nil then return rows[i][1] end end
@@ -668,15 +756,14 @@ return function(io)
   end
 
   local function readReq(name)
-    pend = { name = name, tries = 0 }
+    pend = { name = name, tries = 0, t0 = clock() }
     send(REQ_READ, name)
   end
 
-  local custRead, qBuilt = false, "unset"   -- Q_ENABLE changes the tab list (VTOL tabs)
+  local qBuilt = "unset"   -- Q_ENABLE changes the tab list (VTOL tabs)
   C.blocked = nil
   function C.update()
     local now = clock()
-    if not custRead then custRead = true readCustom() buildTabs() end
     -- the link: the mLRS bridge, else CRSF, else S.Port (whichever brought frames last 3 s)
     local want = C.source
     if want == "AUTO" then
@@ -695,14 +782,26 @@ return function(io)
       answered, silent, quietAt = false, 0, nil
     end
     if link == "MAVLINK" then
-      for _ = 1, 8 do
+      -- while an answer is awaited, more frames per update (it waits behind the telemetry stream)
+      for _ = 1, (pend or saveReq or #out > 0) and 16 or 8 do
         if io.busy and io.busy() then break end
         local d = table.remove(envQ, 1)
         if not d then break end
         feed(d)
       end
     elseif #envQ > 0 then envQ = {} end
-    if qOn ~= qBuilt then qBuilt = qOn buildTabs() end
+    local vk = vehicleKind(now)
+    if vk and vk ~= LISTKIND then
+      -- another vehicle's list: the open tab and its values go, only the plane list asks Q_ENABLE
+      LISTKIND, LISTMOD, tab, rows, edit = vk, nil, nil, nil, nil
+      vals, vbs, txt, rowsBy, naAt, ptype = {}, {}, {}, {}, {}, {}
+      if pend and not pend.set then pend = nil end
+      collectgarbage()
+      qOn = nil                      -- (not "and false or nil": that is always nil)
+      if vk ~= "plane" then qOn = false end
+      qBuilt = "unset"
+    end
+    if LISTKIND and qOn ~= qBuilt then qBuilt = qOn buildTabs() end
     if quietAt and now - quietAt >= 15 then quietAt, silent = nil, 0 end
     local b = blocked()
     C.blocked = b
@@ -795,7 +894,7 @@ return function(io)
   function C.setSource(src)
     if not C.SOURCE_NAME[src] or src == C.source then return end
     C.source = src
-    if io.writeFile and io.settingsPath then pcall(io.writeFile, io.settingsPath, "source=" .. src .. "\n") end
+    saveSettings()
   end
   function C.nextSource()
     for i, v in ipairs(C.SOURCES) do
@@ -829,6 +928,14 @@ return function(io)
   function C.nudge(d)
     local r = edit
     if not r or C.locked(r) or r[9] == "bits" then return end
+    local vs = r[10]
+    if vs then   -- options with gaps (PX4): the next value in the list
+      local j = 1
+      for k = 1, #vs do if vs[k] <= draft then j = k end end
+      draft = vs[math.max(1, math.min(#vs, j + d))]
+      phase("")
+      return
+    end
     local st = r[6] or 1
     local v = draft + d * st
     v = floor(v / st * 1000 + 0.5) * st / 1000
@@ -856,7 +963,9 @@ return function(io)
     if not edit then return nil end
     if C.locked(edit) then phase("Armed: Air edits off", "bad") return nil end
     if pend and pend.set then return nil end
-    local b = f2b(draft)
+    local ty = C.px4 and link == "MAVLINK" and ptype[edit[1]] or nil
+    local b = (ty and ty <= 6) and i2b(draft) or f2b(draft)
+    b.ty = ty
     local bytes = string.char(b[1], b[2], b[3], b[4])
     if bytes == vbs[edit[1]] then edit = nil phase("") return "closed" end
     saveReq = { name = edit[1], b = b, bytes = bytes }
@@ -869,8 +978,20 @@ return function(io)
   function C.diagText()
     local D, now = C.diag, clock()
     local function ago(t) return t < 0 and "-" or string.format("%.0fs", now - t) end
-    return string.format("CRSF %d (AP %d, native %d) last AP %s  S.Port %d  mLRS %d",
-      D.cr, D.crPt, D.crNat, ago(seenCr), D.sp, D.env)
+    return string.format("CRSF %d (AP %d, native %d) last AP %s  S.Port %d  mLRS %d%s",
+      D.cr, D.crPt, D.crNat, ago(seenCr), D.sp, D.env, C.lostText())
+  end
+  -- "  lost 3%" (share of the autopilot's MAVLink packets that never arrived), "" before any
+  function C.lostText()
+    local D = C.diag
+    if D.mtot < 20 then return "" end
+    return string.format("  lost %d%%", floor(100 * D.mlost / D.mtot + 0.5))
+  end
+  -- "answers 12 avg 0.4 max 1.2 s" (mLRS parameter answer times), "" before any
+  function C.ansText()
+    local A = C.ans
+    if A.n == 0 then return "" end
+    return string.format("answers %d avg %.1f max %.1f s", A.n, A.sum / A.n, A.max)
   end
   function C.debug()
     return string.format("%s tx%d rx%d bad%d q%d %s", tostring(link), C.stats.tx, C.stats.rx, C.stats.bad, #out,

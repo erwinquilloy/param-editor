@@ -1,7 +1,7 @@
 --[[
   Param Editor: the ArduPilot parameters it shows, tab by tab (ArduPlane 4.7 / Stratos v2.2 names, ranges
   and option names; the same rows as OmniDeck's PARAMS page). Any other parameter, or another
-  vehicle's: the CUSTOM tab (custom.txt beside this file).
+  vehicle's: your own list (params.txt, Parameter list = User).
 
   M.rows(tab) builds only that tab's rows, so the whole list is never in memory at once.
   { name, label, unit, min, max, step, decimals, options, kind }
