@@ -13,16 +13,16 @@ local toolName = "TNS|OmniDeck Params|TNE"
   EdgeTX pauses telemetry scripts while a tool runs, so this one reads the telemetry queues itself.
 ]]
 
--- Some EdgeTX builds run without Lua's table library (TX12 MK2, EdgeTX 2.12, 2026-11-13): the few
--- calls used here, in plain Lua, only where the library is missing
-if rawget(_G, "table") == nil then
-  local T = {}
-  function T.insert(t, a, b)
+-- Some EdgeTX builds run without Lua's table library (TX12 MK2 EdgeTX 2.12, TX16S EdgeTX 2.12.5): the
+-- calls used here, in plain Lua, each one only where it is missing (concat: params.txt / settings.txt)
+do
+  local T = rawget(_G, "table") or {}
+  T.insert = T.insert or function(t, a, b)
     if b == nil then t[#t + 1] = a return end
     for i = #t, a, -1 do t[i + 1] = t[i] end
     t[a] = b
   end
-  function T.remove(t, pos)
+  T.remove = T.remove or function(t, pos)
     local n = #t
     if n == 0 then return nil end
     pos = pos or n
@@ -36,7 +36,13 @@ if rawget(_G, "table") == nil then
     if i > j then return end
     return t[i], unpack(t, i + 1, j)
   end
-  T.unpack = unpack
+  T.unpack = T.unpack or unpack
+  T.concat = T.concat or function(t, sep, i, j)
+    sep, i, j = sep or "", i or 1, j or #t
+    local s = ""
+    for k = i, j do s = s .. (k > i and sep or "") .. tostring(t[k]) end
+    return s
+  end
   table = T
 end
 
