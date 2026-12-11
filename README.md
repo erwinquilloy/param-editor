@@ -23,8 +23,6 @@ The INAV and Betaflight support is the same as [OmniDeck](https://github.com/erw
 
 ## Download
 
-**1.0.0 is in testing; the current release is [0.2.1](https://github.com/erwinquilloy/param-editor/releases/tag/v0.2.1)** (ArduPlane, INAV and Betaflight lists and the CUSTOM tab; no PX4, copter / rover lists, `params.txt`, stock-ArduPilot ELRS, SLIDERS or EZ TUNE yet). 1.0.0 will be on the releases page as before.
-
 From the [releases page](https://github.com/erwinquilloy/param-editor/releases): `OmniDeck_Param_Editor_EdgeTX_v1.0.0.zip` for EdgeTX (colour and black-and-white) or `OmniDeck_Param_Editor_Ethos_v1.0.0.zip` for FrSky Ethos. Install steps are in [INSTALL.txt](INSTALL.txt), also inside each zip. Updating from AP Param Editor 0.1.x: delete the old `APPARAM` / `apparam` folder (and `APParam.lua` on EdgeTX); the new one is `PARAMED` / `parameditor`. Updating from 0.2.x or 0.3.0: copy the new files over the old ones (on EdgeTX the zip brings its own `.luac` files, compiled for the radio, so nothing is compiled on its first run; on Ethos delete the `.luac` files in `parameditor` so the radio compiles the new code). **From 0.3.0 on, `params.txt` replaces `custom.txt` / `custom_inav.txt` (the CUSTOM tab)**: put your rows under `@plane` (or your vehicle's part) and `@inav` there, and set Parameter list = User. Copying the zip replaces `params.txt` with the starter: keep a copy of yours.
 
 - **ArduPilot over ELRS / TBS (CRSF):** ArduPlane Stratos v2.2.1 or later ([releases](https://github.com/erwinquilloy/ardupilot/releases)), or stock ArduPilot 4.7+ with the OmniDeck FC script (below). Stock ArduPilot over S.Port / F.Port and mLRS works as it is.
