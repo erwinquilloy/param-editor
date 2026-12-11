@@ -31,7 +31,10 @@ TELEMETRY (pick it on the first screen: "Telemetry", or leave it on Auto)
   ArduPilot
     S.Port / F.Port      FrSky passthrough telemetry (SERIALn_PROTOCOL 10 on the receiver's
                          port, or F.Port with passthrough)
-    ELRS / TBS (CRSF)    ArduPlane Stratos v2.2.1 or later (parameters over CRSF)
+    ELRS / TBS (CRSF)    ArduPlane Stratos v2.2.1 or later (parameters over CRSF), or stock
+                         ArduPilot 4.7+ with OmniDeck's FC script: copy omnideck_params.lua
+                         (github.com/erwinquilloy/OmniDeck, folder ardupilot) to APM/scripts on
+                         the FC's SD card, SCR_ENABLE = 1, reboot (H7 / F7 boards; ELRS Normal mode)
     mLRS                 Tx Ser Port = cbridge (mLRS 1.4.04 or later)
   INAV 9.1+ and Betaflight 4.5 / 2025.12 / 2026.6 (MSP over the radio link)
     ELRS / TBS (CRSF)    CRSF telemetry on (INAV / Betaflight do the rest)
@@ -58,10 +61,12 @@ USE
   takes effect at once - small steps). It is OFF again every time the tool is opened.
   "n/a" = this flight controller has no such setting (another vehicle, build or version).
   ArduPilot: the VTOL tabs appear when Q_ENABLE = 1.
-  INAV VTOL: the plane PIDs can be changed while flying as a plane, the hover PIDs while hovering
-  (INAV keeps them in the profile of the active platform).
-  Betaflight: the PIDs, feedforward, TUNE settings (anti gravity, TPA, throttle and motor), rates
-  and filters of the ACTIVE profile.
+  INAV VTOL: the plane PIDs can be changed while flying as a plane, the hover PIDs and EZ TUNE
+  while hovering (INAV keeps them in the profile of the active platform).
+  INAV EZ TUNE (multirotor): applied at once after each save.
+  Betaflight: the SLIDERS (PID and filter sliders, as in Configurator: Betaflight works the PIDs
+  out again after a slider save), PIDs, feedforward, TUNE settings (anti gravity, TPA, throttle
+  and motor), rates and filters of the ACTIVE profile.
 
 YOUR OWN LIST (the "Parameter list" row on the tab list: Auto / User)
   Auto: the built-in lists. User: only the rows in params.txt (beside the editor), one part per

@@ -170,9 +170,13 @@ return function(io)
   C.diag = { cr = 0, crPt = 0, crNat = 0, sp = 0, spPt = 0, env = 0, lost = 0, mlost = 0, mtot = 0 }
   -- parameter answers (mLRS): count, sum, longest, last, smoothed (s), from the first ask of a row
   C.ans = { n = 0, sum = 0, max = 0, last = 0, avg = nil }
-  local function crAlive(now) return now - seenCr < 3 or (now - seenCrNat < 3 and now - seenCr < 30) end
+  -- the OmniDeck FC script's mailbox (stock ArduPilot over ELRS / TBS, below): ArduPilot 4.7 sends
+  -- no telemetry for 5 s after each CRSF parameter answer while disarmed (AP_CRSF_Telem params
+  -- mode), so a mailbox answer keeps the link counted as alive for 6.5 s
+  local mbAt = -100
+  local function crAlive(now) return now - seenCr < 3 or (now - seenCrNat < 3 and now - seenCr < 30) or now - mbAt < 6.5 end
   local function heard(t) lastRx = t C.fc = C.px4 and "PX4" or "ArduPilot" end
-  function C.alive() return clock() - lastRx < 3 end
+  function C.alive() local now = clock() return now - lastRx < 3 or now - mbAt < 6.5 end
   function C.fcText() return C.fc or "-" end   -- the tab list's "Flight controller" row
 
   local function pushMsg(text, sev)
@@ -213,6 +217,42 @@ return function(io)
   local function ck(c, b) c = c + b c = c + floor(c / 256) return c % 256 end
 
   local link = nil   -- "SPORT", "CRSF", "MAVLINK"
+  --[[ CRSF mailbox (as OmniDeck 1.1.0i): ArduPilot 4.7+ without Stratos has no MAVlite over CRSF.
+    With OmniDeck's FC script (omnideck_params.lua in APM/scripts, SCR_ENABLE 1) it has a CRSF menu
+    "OmniDeck" with one entry, "OD PARAMS": the same MAVlite request (len, msgid, payload) is
+    written into it (PARAMETER_WRITE 0x2D) and the script answers with the MAVlite reply in
+    ArduPilot's 0x2D answer. The entry is found by reading the CRSF menu (PARAMETER_READ 0x2C,
+    answers 0x2B in chunks): the root, the folders it lists, then the "OmniDeck" folder. Only when
+    the root lists entry 1 (ArduPilot's "Parameters" folder, there only when a script made a menu):
+    without one the root lists the OSD parameter slots, and reading a slot whose parameter can't be
+    found crashes ArduPilot 4.7.x (fixed on master 3a5af3eb28), so no slot is ever read. Searched
+    only once a read went unanswered; never used once MAVlite (Stratos) has answered. ]]
+  local MB = { at = -100, lite = false }
+  local function mbReset()
+    MB.state, MB.box, MB.lite, MB.at, MB.q, MB.id, MB.folder, MB.foundAt, MB.sentAt = nil, nil, false, -100, nil, nil, nil, nil, nil
+  end
+  local function mbAsk(id, chunk)
+    MB.id, MB.chunk, MB.at = id, chunk, clock()
+    if chunk == 0 then MB.buf = {} end
+    pcall(io.push, { cmd = 0x2C, data = { 0xC8, 0xEA, id, chunk } })
+  end
+  local function mbEntry(id, b)
+    -- parent, type, name\0, then for a folder (type 11) its entries' numbers up to 0xFF
+    local typ = (b[2] or 0) % 128
+    local name, p = "", 3
+    while b[p] and b[p] ~= 0 do name = name .. string.char(b[p]) p = p + 1 end
+    if typ == 11 then
+      local kids, menus = {}, false
+      for k = p + 1, #b do
+        if b[k] == 0xFF then break end
+        if b[k] == 1 then menus = true else kids[#kids + 1] = b[k] end
+      end
+      if id == 0 then MB.q = menus and kids or {}   -- (no script menu: the OSD slots, never read)
+      elseif name == "OmniDeck" then MB.folder, MB.q = id, kids end
+    elseif MB.folder and name == "OD PARAMS" then
+      MB.box, MB.state, MB.foundAt, MB.fresh = id, "found", clock(), true
+    end
+  end
   local function send(msgid, name, vb)
     if link == "MAVLINK" then
       if msgid == REQ_READ then   -- index -1, target, name[16]
@@ -228,6 +268,13 @@ return function(io)
     if vb then pl[1], pl[2], pl[3], pl[4] = vb[1], vb[2], vb[3], vb[4] end
     for k = 1, math.min(16, #name) do pl[#pl + 1] = string.byte(name, k) end
     if link == "CRSF" then
+      if MB.box and not MB.lite then   -- stock ArduPilot + the OmniDeck script: into its mailbox
+        local d = { 0xC8, 0xEA, MB.box, #pl, msgid }
+        for i = 1, #pl do d[#d + 1] = pl[i] end
+        out[#out + 1] = { cmd = 0x2D, data = d }
+        return
+      end
+      if not MB.lite and not MB.sentAt then MB.sentAt = clock() end
       local d = { 0xC8, 0xEA, 0xF4, #pl, msgid }
       for i = 1, #pl do d[#d + 1] = pl[i] end
       out[#out + 1] = { cmd = 0x80, data = d }
@@ -472,12 +519,32 @@ return function(io)
       envQ[#envQ + 1] = d
       return
     end
+    if (cmd == 0x2B or cmd == 0x2D) and d[1] == 0xEA and d[2] == 0xC8 then
+      if cmd == 0x2B and MB.id and d[3] == MB.id then   -- a CRSF menu entry, chunk by chunk
+        for k = 5, #d do MB.buf[#MB.buf + 1] = d[k] end
+        if (d[4] or 0) > 0 then mbAsk(MB.id, MB.chunk + 1) return end
+        local id = MB.id
+        MB.id = nil
+        mbEntry(id, MB.buf)
+      elseif cmd == 0x2D and MB.box and d[3] == MB.box and link == "CRSF" then
+        -- the script's answer: MAVlite len, msgid, payload (len 0: no such parameter, text sent)
+        mbAt = now
+        heard(now)
+        local n = d[4] or 0
+        if n == 0 and (d[5] or 0) == 0 then return end
+        local b = {}
+        for i = 1, n do b[i] = d[5 + i] end
+        handle(d[5], b)
+      end
+      return
+    end
     if cmd ~= 0x80 and cmd ~= 0x7F then return end
     D.crPt = D.crPt + 1
     local k = d[1]
     if k == 0xF4 then
       seenCr = now
       heard(now)
+      MB.lite = true
       if link ~= "CRSF" then return end
       local n = d[2] or 0
       if #d < 3 + n then C.stats.bad = C.stats.bad + 1 return end
@@ -694,7 +761,7 @@ return function(io)
 
   local HINT = {
     SPORT = { "FC: SERIALn_PROTOCOL 10", "(FrSky passthrough)" },
-    CRSF = { "FC: ArduPlane Stratos v2.2.1+", "(MAVlite over CRSF)" },
+    CRSF = { "FC: ArduPlane Stratos v2.2.1+", "or the OmniDeck FC script" },
     MAVLINK = { "mLRS Tx Ser Port = cbridge" },
   }
   -- why the editor can't work now (nil = it can): a title and up to four lines
@@ -719,7 +786,8 @@ return function(io)
     if not LISTKIND then return { "Reading the vehicle type", "ArduPilot sends it with", "the telemetry" } end
     if quietAt then
       if link == "MAVLINK" then return { "No answer", "mLRS bridge on, no", "parameter answers yet" } end
-      if link == "CRSF" then return { "No answer", "ELRS / TBS needs ArduPlane", "Stratos v2.2.1 or later", "(or mLRS: cbridge)" } end
+      if link == "CRSF" and MB.state == "find" then return { "Looking for the", "OmniDeck FC script..." } end
+      if link == "CRSF" then return { "No answer", "ELRS / TBS: ArduPlane Stratos", "or the OmniDeck FC script", "(or mLRS: cbridge)" } end
       return { "No answer", "S.Port: SERIALn_PROTOCOL 10", "(passthrough) on the FC" }
     end
     return nil
@@ -780,6 +848,7 @@ return function(io)
       clearOut()
       pend, prefAt = nil, {}
       answered, silent, quietAt = false, 0, nil
+      mbReset()
     end
     if link == "MAVLINK" then
       -- while an answer is awaited, more frames per update (it waits behind the telemetry stream)
@@ -803,6 +872,36 @@ return function(io)
     end
     if LISTKIND and qOn ~= qBuilt then qBuilt = qOn buildTabs() end
     if quietAt and now - quietAt >= 15 then quietAt, silent = nil, 0 end
+    -- ELRS / TBS, ArduPilot that hasn't answered MAVlite: find the OmniDeck script's mailbox
+    if link == "CRSF" and not MB.lite and not C.px4 and C.fc
+       and (MB.state or silent >= 1 or (MB.sentAt and now - MB.sentAt > 4)) then
+      -- it stopped answering (FC rebooted, reflashed): look again
+      if MB.state == "found" and quietAt and MB.foundAt < quietAt then MB.state, MB.box = nil, nil end
+      if MB.state == "none" and now - MB.at >= 20 then MB.state = nil end
+      if MB.state == nil then MB.state, MB.q, MB.folder, MB.id, MB.tries = "find", { 0 }, nil, nil, 0 end
+      if MB.state == "find" then
+        if MB.id then
+          if now - MB.at >= 1.5 then
+            MB.tries = MB.tries + 1
+            if MB.tries > 3 then MB.state, MB.id, MB.at = "none", nil, now
+            else mbAsk(MB.id, MB.chunk) end
+          end
+        else
+          local id = MB.q[1]
+          if id == nil then MB.state, MB.at = "none", now
+          else
+            table.remove(MB.q, 1)
+            MB.tries = 0
+            mbAsk(id, 0)
+          end
+        end
+      end
+    end
+    if MB.fresh then   -- found just now (mbEntry): every read goes there from here
+      MB.fresh = nil
+      clearOut()
+      pend, answered, silent, quietAt = nil, false, 0, nil
+    end
     local b = blocked()
     C.blocked = b
     if b then

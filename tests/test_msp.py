@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lupa
 from fake_inav_settings import FakeInav
-from fake_bf import FakeBF, PID, ADV, RC
+from fake_bf import FakeBF, PID, ADV, RC, SIM
 
 SRC = os.path.join(HERE, '..', 'src', 'common').replace('\\', '/')
 fails = 0
@@ -165,6 +165,9 @@ def inav_link(ver, link):
     R.read_tab('MC PID')
     r = [x for x in R.rows() if x[1] == 'mc_p_roll'][0]
     check(C.locked(r), 'hover PIDs locked on AIRPLANE')
+    check(R.read_tab('EZ TUNE'), 'EZ TUNE read')
+    r = [x for x in R.rows() if x[1] == 'ez_response'][0]
+    check(C.locked(r), 'EZ Tune locked on AIRPLANE (multirotor settings)')
     if link == 'mlrs': check(0x81 in fc.bridge_types, 'requests in mLRS mb frames')
 
 
@@ -185,7 +188,7 @@ def betaflight(ver, api):
     ok = R.until(lambda: C.kind() == 'MSP' and C.blocked is None)
     check(ok, 'Betaflight ready')
     check(C.fcText().startswith('Betaflight ' + {46: '4.5', 47: '2025.12', 48: '2026.6'}[api]), 'FC row: %s' % C.fcText())
-    check(R.tabs() == ['PID', 'FF D', 'TUNE', 'RATES', 'FILTERS'], 'BF tabs %s' % R.tabs())
+    check(R.tabs() == ['SLIDERS', 'PID', 'FF D', 'TUNE', 'RATES', 'FILTERS'], 'BF tabs %s' % R.tabs())
     check(R.read_tab('PID'), 'PID read')
     before = fc.value(PID, 0)
     check(R.text('p_roll') == str(before), 'roll P %s == %s' % (R.text('p_roll'), before))
@@ -212,6 +215,43 @@ def betaflight(ver, api):
     check([i for i in range(len(a)) if a[i] != adv0[i]] == [21], 'only anti gravity changed')
     check(R.read_tab('RATES'), 'RATES read again')
     check(R.text('throttle_limit_type') == 'OFF', 'throttle limit by name: %s' % R.text('throttle_limit_type'))
+    # SLIDERS (MSP_SIMPLIFIED_TUNING 140 / 141): shown as 1.00, the whole 53 bytes go back, Betaflight
+    # works the PIDs out again (fresh on the PID tab)
+    check(R.read_tab('SLIDERS'), 'SLIDERS read')
+    check(R.text('simplified_pids_mode') == 'RPY', 'PID sliders mode by name: %s' % R.text('simplified_pids_mode'))
+    check(R.text('simplified_master_multiplier') == '1.00', 'master 1.00: %s' % R.text('simplified_master_multiplier'))
+    dd = 'simplified_dmax_gain' if api == 46 else 'simplified_d_max_gain'
+    check(dd in [x[1] for x in R.rows()], 'dynamic damping CLI name for the version (%s)' % dd)
+    sets0 = len(fc.sets)
+    R.edit('simplified_master_multiplier', 2)
+    check(fc.block(SIM)[1] == 110, 'master 1.10 written (%s)' % fc.block(SIM)[1])
+    check(fc.sets[sets0:] == [(141, 53)], 'the whole 53-byte block sent once (%s)' % fc.sets[sets0:])
+    check(C.phase.startswith('Saved'), 'slider save verified: %s' % C.phase)
+    want = round(fc.prof[fc.pid_prof]['base'][0] * 110 / 100)
+    check(R.read_tab('PID') and R.text('p_roll') == str(want), 'PID tab shows the PIDs the sliders made (%s, want %s)' % (R.text('p_roll'), want))
+
+
+def inav_ez(ver):
+    print('inav ez tune lua%d' % ver)
+    fc = FakeInav()
+    fc.prof['mix'] = 1      # mixer profile 2 = MULTIROTOR in the fake
+    R = Rig(ver, 'crsf', fc)
+    C = R.C
+    check(R.until(lambda: C.kind() == 'MSP' and C.blocked is None), 'INAV ready')
+    check(R.tabs()[-1] == 'EZ TUNE', 'EZ TUNE tab after MC PID: %s' % R.tabs())
+    check(R.read_tab('EZ TUNE'), 'EZ TUNE read')
+    check(R.text('ez_enabled') == 'ON' and R.text('ez_response') == '100', 'EZ values: %s %s' % (R.text('ez_enabled'), R.text('ez_response')))
+    r = [x for x in R.rows() if x[1] == 'ez_response'][0]
+    check(not C.locked(r), 'EZ Tune editable on MULTIROTOR')
+    reads0 = getattr(fc, 'ez_reads', 0)
+    R.edit('ez_response', 5)
+    check(fc.set['ez_response']['v'] == 105, 'ez_response 105 (%s)' % fc.set['ez_response']['v'])
+    R.until(lambda: getattr(fc, 'ez_reads', 0) > reads0, 200)
+    check(getattr(fc, 'ez_reads', 0) == reads0 + 1, 'one MSP2_PID read after the save (INAV applies EZ Tune)')
+    check(fc.set['mc_p_roll']['v'][fc.prof['ctl']] == 42, 'hover PIDs follow (%s)' % fc.set['mc_p_roll']['v'])
+    R.until(lambda: fc.stores >= 1 and 'stored' in C.phase, 400)
+    check(C.phase == 'Saved, verified and stored', 'EZ save stored: %s' % C.phase)
+    check(R.read_tab('MC PID') and R.text('mc_p_roll') == '42', 'MC PID tab shows the EZ result: %s' % R.text('mc_p_roll'))
 
 
 def ardupilot_stays(ver):
@@ -237,6 +277,7 @@ for v in (52, 54):
     for lk in ('crsf', 'sport', 'mlrs'):
         inav_link(v, lk)
     inav_old(v)
+    inav_ez(v)
     betaflight(v, 46)
     betaflight(v, 47)
     betaflight(v, 48)

@@ -5,7 +5,7 @@ Read and change flight controller settings from an EdgeTX or Ethos radio, withou
 - **Radios:** EdgeTX colour (any screen size, touch) and black-and-white (128x64, 212x64); FrSky Ethos. It is listed as **OmniDeck Params** in SYS > Tools on EdgeTX (EdgeTX allows 16 characters there on black-and-white radios) and **OmniDeck Param Editor** in System > Tools on Ethos.
 - **Flight controller:** found by itself. ArduPilot from its own telemetry, PX4 from its HEARTBEAT over mLRS; otherwise the tool asks over MSP whether it is INAV or Betaflight. The tab list shows which. The ArduPilot / PX4 list follows the vehicle type it sends (plane, copter, rover, VTOL).
 - **Links:**
-  - ArduPilot: S.Port / F.Port passthrough (MAVlite), ELRS / TBS (ArduPlane Stratos v2.2.1+, MAVlite over CRSF), mLRS cbridge (MAVLink).
+  - ArduPilot: S.Port / F.Port passthrough (MAVlite), ELRS / TBS (ArduPlane Stratos v2.2.1+, or stock ArduPilot 4.7+ with the [OmniDeck FC script](#ardupilot-over-elrs--tbs-without-stratos)), mLRS cbridge (MAVLink).
   - PX4: mLRS cbridge only (MAVLink; ELRS, Crossfire and S.Port can't carry PX4's parameters).
   - INAV and Betaflight: MSP over ELRS / TBS, S.Port / F.Port. Over mLRS (cbridge) only with a test mLRS Tx firmware ("MSP over cbridge"): stock mLRS drops the radio's MSP.
   - The telemetry source can be Auto or chosen by hand.
@@ -14,8 +14,8 @@ Read and change flight controller settings from an EdgeTX or Ethos radio, withou
   - ArduPlane: FLIGHT, LAUNCH, RETURN, FAILSAFE, ARMING (check-by-check skip editor), TECS, LANDING, PID, VTOL / Q PID (with Q_ENABLE 1).
   - ArduCopter (and helicopters): FLIGHT, TKO/LAND, RTL, FAILSAFE, ARMING, RATE PID, ANGLE. Rover (and boats): SPEED, STEERING, NAV, FAILSAFE, ARMING, STEER PID, SPEED PID.
   - PX4 1.17: copter FLIGHT, TKO/LAND, RETURN, FAILSAFE, BATTERY, RATE PID, ATTITUDE; plane FLIGHT, TECS, LAUNCH, LANDING, RETURN, FAILSAFE, BATTERY, RATE PID, ATTITUDE; a VTOL both (hover groups as MC ...). Option names with PX4's gaps; whole numbers saved as PX4's INT32.
-  - INAV 9.1+: FLIGHT, LAUNCH, NAV THR, RTH, LANDING, MISSION, FW PID, MC PID, with INAV's own limits and option names.
-  - Betaflight 4.5 / 2025.12 / 2026.6: PID, FF D (incl. feedforward smoothing, jitter, boost), TUNE (anti gravity, I-term relax cutoff, TPA, throttle boost, dynamic idle, motor output limit, vbat sag, thrust linear, angle limit), RATES (labels follow the rates type, throttle limit), FILTERS, for the active profile.
+  - INAV 9.1+: FLIGHT, LAUNCH, NAV THR, RTH, LANDING, MISSION, FW PID, MC PID, EZ TUNE (multirotor EZ Tune: response, damping, stability, aggressiveness, axis ratio, filter, rate, expo, snappiness), with INAV's own limits and option names.
+  - Betaflight 4.5 / 2025.12 / 2026.6: SLIDERS (the Configurator's PID and filter sliders: Betaflight works out the PIDs and filters from them), PID, FF D (incl. feedforward smoothing, jitter, boost), TUNE (anti gravity, I-term relax cutoff, TPA, throttle boost, dynamic idle, motor output limit, vbat sag, thrust linear, angle limit), RATES (labels follow the rates type, throttle limit), FILTERS, for the active profile.
 - **Your own list:** the **Parameter list** row switches between **Auto** (the built-in lists) and **User**: only the rows you put in `params.txt`, one part per flight controller / vehicle (`@plane`, `@copter`, `@rover`, `@px4_copter`, `@px4_plane`, `@inav`, `@bf`). The same file format as OmniDeck 1.0.1's, so one file works in both. The zip has a starter `params.txt` (short lists, rows off) and `params_example.txt` (every built-in list). See [Your own list](#your-own-list-paramstxt).
 - **Safety:** one request at a time; saves verified by read-back and never repeated automatically; view-only while armed unless Air edits is on (OFF again each time the tool opens). INAV and Betaflight changes are stored (EEPROM) only when the flight controller says it is disarmed.
 
@@ -23,11 +23,21 @@ The INAV and Betaflight support is the same as [OmniDeck](https://github.com/erw
 
 ## Download
 
-**0.3.0 is in testing; the current release is [0.2.1](https://github.com/erwinquilloy/param-editor/releases/tag/v0.2.1)** (ArduPlane, INAV and Betaflight lists and the CUSTOM tab; no PX4, copter / rover lists or `params.txt` yet). 0.3.0 will be on the releases page as before.
+**1.0.0 is in testing; the current release is [0.2.1](https://github.com/erwinquilloy/param-editor/releases/tag/v0.2.1)** (ArduPlane, INAV and Betaflight lists and the CUSTOM tab; no PX4, copter / rover lists, `params.txt`, stock-ArduPilot ELRS, SLIDERS or EZ TUNE yet). 1.0.0 will be on the releases page as before.
 
-From the [releases page](https://github.com/erwinquilloy/param-editor/releases): `OmniDeck_Param_Editor_EdgeTX_v0.3.0.zip` for EdgeTX (colour and black-and-white) or `OmniDeck_Param_Editor_Ethos_v0.3.0.zip` for FrSky Ethos. Install steps are in [INSTALL.txt](INSTALL.txt), also inside each zip. Updating from AP Param Editor 0.1.x: delete the old `APPARAM` / `apparam` folder (and `APParam.lua` on EdgeTX); the new one is `PARAMED` / `parameditor`. Updating from 0.2.x: copy the new files over the old ones (on EdgeTX the zip brings its own `.luac` files, compiled for the radio, so nothing is compiled on its first run; on Ethos delete the `.luac` files in `parameditor` so the radio compiles the new code). **0.3.0 replaces `custom.txt` / `custom_inav.txt` (the CUSTOM tab) with `params.txt`**: put your rows under `@plane` (or your vehicle's part) and `@inav` there, and set Parameter list = User. Copying the zip replaces `params.txt` with the starter: keep a copy of yours.
+From the [releases page](https://github.com/erwinquilloy/param-editor/releases): `OmniDeck_Param_Editor_EdgeTX_v1.0.0.zip` for EdgeTX (colour and black-and-white) or `OmniDeck_Param_Editor_Ethos_v1.0.0.zip` for FrSky Ethos. Install steps are in [INSTALL.txt](INSTALL.txt), also inside each zip. Updating from AP Param Editor 0.1.x: delete the old `APPARAM` / `apparam` folder (and `APParam.lua` on EdgeTX); the new one is `PARAMED` / `parameditor`. Updating from 0.2.x or 0.3.0: copy the new files over the old ones (on EdgeTX the zip brings its own `.luac` files, compiled for the radio, so nothing is compiled on its first run; on Ethos delete the `.luac` files in `parameditor` so the radio compiles the new code). **From 0.3.0 on, `params.txt` replaces `custom.txt` / `custom_inav.txt` (the CUSTOM tab)**: put your rows under `@plane` (or your vehicle's part) and `@inav` there, and set Parameter list = User. Copying the zip replaces `params.txt` with the starter: keep a copy of yours.
 
-- **ArduPilot over ELRS / TBS (CRSF) needs ArduPlane Stratos v2.2.1 or later:** [releases](https://github.com/erwinquilloy/ardupilot/releases). Upstream ArduPilot: S.Port / F.Port and mLRS work as they are; parameters over CRSF wait on [ArduPilot#35160](https://github.com/ArduPilot/ardupilot/pull/35160).
+- **ArduPilot over ELRS / TBS (CRSF):** ArduPlane Stratos v2.2.1 or later ([releases](https://github.com/erwinquilloy/ardupilot/releases)), or stock ArduPilot 4.7+ with the OmniDeck FC script (below). Stock ArduPilot over S.Port / F.Port and mLRS works as it is.
+
+### ArduPilot over ELRS / TBS without Stratos
+
+Stock ArduPilot 4.7 and later has no parameter messages over CRSF ([ArduPilot#35160](https://github.com/ArduPilot/ardupilot/pull/35160) is not merged). OmniDeck's flight controller script fills the gap: it adds a CRSF menu entry that the radio writes parameter requests into, and answers in ArduPilot's own CRSF reply. The editor finds it by itself.
+
+1. Copy [`omnideck_params.lua`](https://github.com/erwinquilloy/OmniDeck/blob/main/ardupilot/omnideck_params.lua) to the flight controller's SD card, folder `APM/scripts`.
+2. Set `SCR_ENABLE = 1` and reboot. The messages show `OmniDeck params: CRSF mailbox NN`.
+3. ELRS in Normal link mode (not MAVLink). About 0.2 s per parameter.
+
+Needs a flight controller with 2 MB flash (H7 / F7): 1 MB F405 boards can't run scripts. Stratos doesn't need it. While disarmed, ArduPilot pauses its telemetry for 5 s after each parameter answer; the editor counts that as a live link.
 - **INAV 9.0.x** answers the setting requests without the values over the radio link (fixed in 9.1): update to 9.1 or later.
 
 ## Your own list: params.txt
@@ -74,7 +84,8 @@ NAV_RCL_ACT | RC loss
 
 | Version | What changed |
 | --- | --- |
-| 0.3.0 | **Changes since 0.2.1** (as OmniDeck 1.0.1): **PX4 over mLRS** (cbridge): its copter / plane / VTOL parameters (PX4 1.17 lists), option names with PX4's gaps, whole numbers saved as INT32. **Lists per vehicle:** ArduCopter (51) and Rover (35) besides ArduPlane, from the vehicle type ArduPilot sends. **Parameter list Auto / User:** your own list from `params.txt` (OmniDeck's format, a part per vehicle), replacing `custom.txt` / `custom_inav.txt` and the CUSTOM tab. **mLRS:** more frames read while an answer is awaited, a row asked again after 3x the measured answer time (2-8 s), an n/a row asked again after 10 s, lost % on the "No telemetry" line |
+| 1.0.0 | **Changes since 0.2.1** (0.3.0 was never released; its changes are below, from "PX4 over mLRS"). **Stock ArduPilot 4.7+ over ELRS / TBS** with OmniDeck's FC script (as OmniDeck 1.1.0i): parameters through its CRSF menu entry, no Stratos needed. **Betaflight SLIDERS tab:** the PID and filter sliders (MSP simplified tuning), as the Configurator shows them. **INAV EZ TUNE tab:** multirotor EZ Tune, applied at once after a save; on a VTOL editable in multirotor mode. **PX4 over mLRS** (cbridge): its copter / plane / VTOL parameters (PX4 1.17 lists), option names with PX4's gaps, whole numbers saved as INT32. **Lists per vehicle:** ArduCopter (51) and Rover (35) besides ArduPlane, from the vehicle type ArduPilot sends. **Parameter list Auto / User:** your own list from `params.txt` (OmniDeck's format, a part per vehicle), replacing `custom.txt` / `custom_inav.txt` and the CUSTOM tab. **mLRS:** more frames read while an answer is awaited, a row asked again after 3x the measured answer time (2-8 s), an n/a row asked again after 10 s, lost % on the "No telemetry" line |
+| 0.3.0 | (not released) (as OmniDeck 1.0.1): **PX4 over mLRS** (cbridge): its copter / plane / VTOL parameters (PX4 1.17 lists), option names with PX4's gaps, whole numbers saved as INT32. **Lists per vehicle:** ArduCopter (51) and Rover (35) besides ArduPlane, from the vehicle type ArduPilot sends. **Parameter list Auto / User:** your own list from `params.txt` (OmniDeck's format, a part per vehicle), replacing `custom.txt` / `custom_inav.txt` and the CUSTOM tab. **mLRS:** more frames read while an answer is awaited, a row asked again after 3x the measured answer time (2-8 s), an n/a row asked again after 10 s, lost % on the "No telemetry" line |
 | 0.2.1 | Renamed **OmniDeck Param Editor**. Betaflight 2026.6 (MSP API 1.48) besides 4.5 and 2025.12, and 19 more Betaflight settings: FF transition / averaging / smoothing / jitter / boost / max rate limit, a TUNE tab (anti gravity, I-term relax cutoff, TPA mode / rate / breakpoint, throttle boost, dynamic idle, motor output limit, vbat sag, thrust linear, angle limit), throttle limit type and percent. Choice settings by name. A Betaflight list that can't be loaded says why |
 | 0.2.0 | "Param Editor": INAV 9.1+ and Betaflight 4.5 / 2025.12 besides ArduPilot; mLRS bridge on mLRS's own frames (0x81 / 0x82) |
 | 0.1.1 | mLRS bridge on 0x81 / 0x82 (the CRSF MAVLink frames 0xAA are sent wrong by the first mLRS 1.5.00 build) |
@@ -85,13 +96,13 @@ NAV_RCL_ACT | RC loss
 | Radio | Confirmed (ArduPilot) |
 | --- | --- |
 | EdgeTX colour (RadioMaster TX16S, EdgeTX 2.12.5) | ELRS |
-| EdgeTX black and white (RadioMaster TX12 MK2, EdgeTX 2.12.2) | ELRS |
-| FrSky Ethos | ELRS |
+| EdgeTX black and white (RadioMaster TX12 MK2, EdgeTX 2.12.2) | ELRS (Stratos, and stock ArduPlane 4.7.3 with the OmniDeck FC script) |
+| FrSky Ethos | ELRS (Stratos, and stock ArduPlane 4.7.3 with the OmniDeck FC script) |
 | EdgeTX | mLRS |
 
 S.Port and F.Port are confirmed too (on one of the radios above).
 
-Not yet tested on a radio: INAV and Betaflight (tested in the simulator against the same fake flight controllers as OmniDeck, every link), mLRS on Ethos, 0.3.0's PX4, copter / rover lists and User list (tested off-radio).
+Not yet tested on a radio: INAV and Betaflight, including SLIDERS and EZ TUNE (tested in the simulator against the same fake flight controllers as OmniDeck, every link), mLRS on Ethos, PX4, copter / rover lists and User list (tested off-radio).
 
 ## Layout
 

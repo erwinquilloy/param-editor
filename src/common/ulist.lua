@@ -72,7 +72,7 @@ return function(text, parts, each, o)
       for x in string.gmatch(s .. "|", "([^|]*)|") do f[#f + 1] = trim(x) end
       local name = o.up and string.upper(f[1]) or string.lower(f[1])
       local step, mn, mx = tonumber(f[3] or ""), tonumber(f[4] or ""), tonumber(f[5] or "")
-      local okName = #name <= (o.up and 16 or 32)
+      local okName = #name <= (o.up and 16 or 40)   -- BF: simplified_dterm_filter_multiplier = 34
         and string.match(name, o.up and "^[A-Z][A-Z0-9_]*$" or "^[a-z][a-z0-9_]*$")
       local b = have[name]
       if not okName or used[name] or nrows >= 100 or (not b and not o.new)

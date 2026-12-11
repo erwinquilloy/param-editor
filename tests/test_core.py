@@ -2,6 +2,10 @@
 Off-radio test of core.lua (the engine) against copies of ArduPilot's side:
   sport   fake_mavlite.FakeAP (AP_Frsky_MAVlite_*: S.Port uplink/downlink, F.Port duplicates)
   crsf    the same handler, MAVlite in one CRSF frame (Stratos / PR #35160 framing)
+  mailbox stock ArduPilot 4.7 + OmniDeck's FC script: no MAVlite; a CRSF menu (root 0 -> folder 20
+          "OmniDeck" -> entry 21 "OD PARAMS", read with 0x2C, answered 0x2B in chunks), MAVlite
+          written into entry 21 (0x2D) and answered in ArduPilot's 0x2D; no telemetry for 5 s after
+          each parameter answer (AP_CRSF_Telem params mode)
   mlrs    fake_mavap.FakeAP (pymavlink ArduPilot behind the mLRS cbridge, lossy, busy stream)
 Runs every link on Lua 5.2 (EdgeTX) and 5.4 (Ethos).
 
@@ -72,7 +76,12 @@ class Rig:
                 if rig.kind == 'mlrs':
                     rig.ap.from_radio(cmd, data)
                 return True
+            if rig.kind == 'mailbox':
+                rig.mailbox_in(cmd, data)
+                return True
             check(rig.kind == 'crsf', 'CRSF MAVlite frame on ' + rig.kind)
+            if cmd != 0x80 and getattr(rig, 'mute', False): return True   # FC answers nothing: it may look for the mailbox
+            check(cmd == 0x80, 'Stratos (MAVlite answers): no CRSF menu read / mailbox write (0x%02X)' % cmd)
             assert data[:3] == [0xC8, 0xEA, 0xF4] and data[3] == len(data) - 5, data
             rig.lite_crsf(data[4], bytes(data[5:]))
             return True
@@ -102,6 +111,46 @@ class Rig:
         for t in ap.texts[ntext:]:
             self.crsf_down.append((0x80, [0xF1, 4] + list(t.encode()) + [0]))
 
+    # the CRSF menu of ArduPilot with the script: parent, type, name\0, (folder: entries, 0xFF)
+    MENU = {0: [0, 11] + list(b'ROOT\0') + [1, 20, 0xFF],
+            20: [0, 11] + list(b'OmniDeck\0') + [21, 0xFF],
+            21: [20, 10] + list(b'OD PARAMS\0') + [0]}
+
+    def mailbox_in(self, cmd, data):
+        self.crsf_down = getattr(self, 'crsf_down', [])
+        self.mb_log = getattr(self, 'mb_log', [])
+        if cmd == 0x80:            # MAVlite: stock ArduPilot has none
+            self.mb_lite = getattr(self, 'mb_lite', 0) + 1
+            return
+        assert data[:2] == [0xC8, 0xEA], data
+        if cmd == 0x2C:
+            ent, chunk = data[2], data[3]
+            if chunk == 0: self.mb_log.append(('read', ent))
+            check(ent not in range(2, 20), 'never reads an OSD slot (entry %d)' % ent)
+            b = self.MENU.get(ent)
+            if b is None: return
+            parts = [b[:6], b[6:]] if ent == 0 else [b]   # the root in two chunks
+            if chunk >= len(parts): return
+            self.crsf_down.append((0x2B, [0xEA, 0xC8, ent, len(parts) - 1 - chunk] + parts[chunk]))
+            return
+        if cmd == 0x2D:
+            check(data[2] == 21 and data[3] == len(data) - 5, 'mailbox write to entry 21: %s' % data[:5])
+            self.mb_log.append(('mail', data[4]))
+            ap, out = self.ap, []
+            saved = ap.send_msg
+            ap.send_msg = lambda mid, payload: out.append((mid, payload))
+            ntext = len(ap.texts)
+            ap.handle(data[4], bytes(data[5:]))
+            ap.send_msg = saved
+            for mid, payload in out:
+                self.crsf_down.append((0x2D, [0xEA, 0xC8, 21, len(payload), mid] + list(payload)))
+            if not out: self.crsf_down.append((0x2D, [0xEA, 0xC8, 21, 0, 0]))
+            for tx in ap.texts[ntext:]:
+                self.crsf_down.append((0x80, [0xF1, 4] + list(tx.encode()) + [0]))
+            if not ap.armed: self.quiet_until = self.t + 5    # params mode (disarmed): no telemetry for 5 s
+            return
+        check(False, 'unexpected frame 0x%02X' % cmd)
+
     def frames_in(self):
         C, L = self.C, self.L
         if self.kind == 'sport':
@@ -122,8 +171,9 @@ class Rig:
                 if self.ver == 54 and v >= 2 ** 31: v -= 2 ** 32
                 C.sport(0x32, a, v)
                 n += 1
-        elif self.kind == 'crsf':
-            if int(self.t * 10) % 5 == 0:
+        elif self.kind in ('crsf', 'mailbox'):
+            if self.ap.armed: self.quiet_until = 0
+            if int(self.t * 10) % 5 == 0 and self.t >= getattr(self, 'quiet_until', 0):
                 C.crsf(0x80, lua_table(L, [0xF0, 0x01, 0x50, 0, 1 if self.ap.armed else 0, 0, 0]))
             for cmd, d in getattr(self, 'crsf_down', [])[:2]:
                 C.crsf(cmd, lua_table(L, d))
@@ -172,7 +222,11 @@ def run(ver, kind):
     C = R.C
     ok = R.until(lambda: C.blocked is None and 'VTOL' in R.tabs(), 20)
     check(ok, 'ready with VTOL tabs (Q_ENABLE 1): blocked=%s tabs=%s' % (C.blocked and list(C.blocked.values()), R.tabs()))
-    check(C.link == {'sport': 'SPORT', 'crsf': 'CRSF', 'mlrs': 'MAVLINK'}[kind], 'link ' + str(C.link))
+    check(C.link == {'sport': 'SPORT', 'crsf': 'CRSF', 'mailbox': 'CRSF', 'mlrs': 'MAVLINK'}[kind], 'link ' + str(C.link))
+    if kind == 'mailbox':
+        reads = [e for k, e in R.mb_log if k == 'read']
+        check(reads[:3] == [0, 20, 21], 'menu read root, OmniDeck folder, its entry: %s' % reads)
+        check(any(k == 'mail' for k, e in R.mb_log), 'reads go through the mailbox')
     check(C.listMode == 'AUTO' and C.customInfo is None, 'Parameter list Auto: params.txt not read (%s)' % C.customInfo)
     if kind == 'mlrs': check(getattr(R, 'hb', 0) > 0, 'heartbeat woke the bridge')
 
@@ -296,8 +350,20 @@ def no_answer(ver):
     print('lua%d crsf no answer' % ver)
     R = Rig(ver, 'crsf')
     R.lite_crsf = lambda mid, pl: None
+    R.mute = True
     ok = R.until(lambda: R.C.blocked is not None and R.C.blocked[1] == 'No answer', 30)
     check(ok, 'No answer screen: %s' % (R.C.blocked and list(R.C.blocked.values())))
+
+
+def no_script(ver):
+    # stock ArduPilot without the script: the root lists only OSD slots (reading one crashes 4.7.x)
+    print('lua%d crsf stock ArduPilot, no script' % ver)
+    R = Rig(ver, 'mailbox')
+    R.MENU = {0: [0, 11] + list(b'ROOT\0') + [2, 3, 0xFF]}
+    ok = R.until(lambda: R.C.blocked is not None and R.C.blocked[1] == 'No answer', 40)
+    check(ok, 'No answer screen: %s' % (R.C.blocked and list(R.C.blocked.values())))
+    reads = [e for k, e in getattr(R, 'mb_log', []) if k == 'read']
+    check(reads and set(reads) == {0}, 'only the root read: %s' % reads)
 
 
 def heartbeat_bytes():
@@ -343,9 +409,10 @@ def forced_source(ver):
 if __name__ == '__main__':
     heartbeat_bytes()
     for ver in (52, 54):
-        for kind in ('sport', 'crsf', 'mlrs'):
+        for kind in ('sport', 'crsf', 'mailbox', 'mlrs'):
             run(ver, kind)
         no_answer(ver)
+        no_script(ver)
         forced_source(ver)
     print('FAILURES: %d' % fails if fails else 'ALL PASS')
     sys.exit(1 if fails else 0)
