@@ -77,6 +77,7 @@ end
 local MSP_API, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_EEPROM_WRITE = 1, 2, 3, 250
 local MSP2_INAV_STATUS, MSP_STATUS_EX = 0x2000, 150
 local M_SETTING, M_SET_SETTING, M_SETTING_INFO = 0x1003, 0x1004, 0x1007
+local MSP2_PID = 0x2030   -- INAV: read only to make it apply EZ Tune (ezTuneUpdate after the answer)
 local VSIZE = { [0] = 1, [1] = 1, [2] = 2, [3] = 2, [4] = 4, [5] = 4 }
 local MC_PLAT = { MULTIROTOR = true, TRICOPTER = true, HELICOPTER = true }
 local STATUS_EVERY = 2
@@ -353,6 +354,12 @@ return function(io)
       else same = raw == pend.checkRaw end
       if mt.look then gotValue(name, raw - mt.min, raw, same)
       else gotValue(name, raw * ((r and r.k) or 1), raw, same) end
+      -- EZ Tune: a setting changed by name reaches the PIDs only at INAV's next MSP2_PID answer
+      -- (fc_msp.c, or a reboot / profile change): ask for it now
+      if same and r and r.ez then
+        pend = { m = "ezapply", tries = 0 }
+        mspSend(MSP2_PID)
+      end
       return
     end
     if cmd ~= M_SETTING_INFO then return end
@@ -494,6 +501,11 @@ return function(io)
         if not err and #b >= 13 then IN.armed, IN.armedAt = floor(u32(b, 10) / 4) % 2 == 1, clock() end
       end
       C.armed = IN.armed == true
+      return
+    end
+    if m == "ezapply" then
+      if cmd ~= MSP2_PID then return end
+      pend = nil
       return
     end
     if m == "store" then
@@ -720,7 +732,7 @@ return function(io)
   local function pidLock(r)
     if not r or not r.pid or not IN.plat or IN.plat == "?" then return nil end
     local mc = MC_PLAT[IN.plat] == true
-    if r.pid == "mc" and not mc then return "Hover PIDs: switch the VTOL to multirotor" end
+    if r.pid == "mc" and not mc then return (r.ez and "EZ Tune" or "Hover PIDs") .. ": switch the VTOL to multirotor" end
     if r.pid == "fw" and mc then return "Plane PIDs: switch the VTOL to fixed wing" end
     return nil
   end
@@ -826,7 +838,7 @@ return function(io)
           phase("Saved, NOT stored yet (no answer): trying again", "bad")
           return
         end
-        if m == "status" then return end
+        if m == "status" or m == "ezapply" then return end   -- ezapply: INAV applies it at its next MSP2_PID anyway
         -- a row the FC has answered other requests around: n/a (not in this build / version)
         if name and answered then
           if name == "platform_type" then IN.plat = "?" else setVal(name, false, nil) end

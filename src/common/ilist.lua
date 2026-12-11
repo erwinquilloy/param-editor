@@ -8,7 +8,7 @@
   and a lookup setting gets INAV's own option names (as the CLI shows them).
 ]]
 local M = {}
-M.GROUPS = { "FLIGHT", "LAUNCH", "NAV THR", "RTH", "LANDING", "MISSION", "FW PID", "MC PID" }
+M.GROUPS = { "FLIGHT", "LAUNCH", "NAV THR", "RTH", "LANDING", "MISSION", "FW PID", "MC PID", "EZ TUNE" }
 M.QG = {}
 local ALL = {
   { "FLIGHT", "max_angle_inclination_rll", "Max bank (angle)", "deg", 10, 90, 1, 0, k = 0.1 },
@@ -80,12 +80,27 @@ local ALL = {
   { "MC PID", "nav_mc_hover_thr", "Hover throttle", "us", 1000, 2000, 10, 0, fl = true },
   { "MC PID", "nav_land_maxalt_vspd", "Land speed high", "m/s", 1, 20, 0.1, 1, k = 0.01 },
   { "MC PID", "nav_land_minalt_vspd", "Land speed low", "m/s", 0.5, 5, 0.1, 1, k = 0.01 },
+
+  -- EZ TUNE (as OmniDeck 1.1.0b; INAV 7+ multirotor, the Configurator's EZ Tune tab): while
+  -- ez_enabled is ON INAV works out the multirotor PIDs, rates and filters from these
+  -- (flight/ez_tune.c); a change is applied through an MSP2_PID read (mspcore.lua). n/a on a build
+  -- without USE_EZ_TUNE. Multirotor settings: on a VTOL editable in multirotor mode only.
+  { "EZ TUNE", "ez_enabled", "EZ Tune", "", 0, 1, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_response", "Response", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_damping", "Damping", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_stability", "Stability", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_aggressiveness", "Aggressiveness", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_axis_ratio", "Axis ratio", "", 25, 175, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_filter_hz", "Filter", "Hz", 20, 300, 5, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_rate", "Rate", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_expo", "Expo", "", 0, 200, 1, 0, pid = "mc", ez = true },
+  { "EZ TUNE", "ez_snappiness", "Snappiness", "", 0, 100, 1, 0, pid = "mc", ez = true },
 }
 function M.rows(g)
   local out = {}
   for _, r in ipairs(ALL) do
     if r[1] == g then
-      out[#out + 1] = { r[2], r[3], r[4], r[5], r[6], r[7], r[8], k = r.k or 1, pid = r.pid }
+      out[#out + 1] = { r[2], r[3], r[4], r[5], r[6], r[7], r[8], k = r.k or 1, pid = r.pid, ez = r.ez }
     end
   end
   return out
